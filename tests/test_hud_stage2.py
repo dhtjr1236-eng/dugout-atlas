@@ -30,11 +30,17 @@ def test_comparison_bars_keep_negative_missing_and_per_season_values(monkeypatch
         window.slots[0].bundle = PlayerBundle(PlayerProfile(1, 'A'), fangraphs={'fWAR': -1.5})
         window.slots[1].bundle = PlayerBundle(PlayerProfile(2, 'B'), fangraphs={'fWAR': 3., 'OPS': .8})
         monkeypatch.setattr(window.service, 'core_metrics', lambda p: {'fWAR': p.fangraphs['fWAR'], 'OPS': p.fangraphs.get('OPS')})
+        window.service._core_cache = {
+            (2025, False): {'fWAR': [-2, -1, 0, 1]},
+            (2026, False): {'fWAR': [0, 1, 2, 3, 4]},
+        }
         monkeypatch.setattr(window.service, 'statcast_percentiles', lambda p, year: {'xBA': 75 if year == 2025 else 25})
         window._render()
         window._sync_race()
-        assert window.core_table.item(0, 1).data(VALUE_ROLE) == -1.5
-        assert window.core_table.item(0, 1).data(RANGE_ROLE) == [-1.5, 3.] or window.core_table.item(0, 1).data(RANGE_ROLE) == (-1.5, 3.)
+        assert float(window.core_table.item(0, 1).text()) == -1.5
+        assert window.core_table.item(0, 1).data(VALUE_ROLE) == 25
+        assert window.core_table.item(0, 2).data(VALUE_ROLE) == 80
+        assert tuple(window.core_table.item(0, 1).data(RANGE_ROLE)) == (0., 100.)
         assert window.core_table.item(1, 1).text() == '—'
         assert window.core_table.item(1, 1).data(VALUE_ROLE) is None
         assert window.radar.series == [{'xBA': 75}, {'xBA': 25}]
@@ -46,6 +52,16 @@ def test_comparison_bars_keep_negative_missing_and_per_season_values(monkeypatch
         assert window.core_table.columnCount() == 5
     finally:
         window.close()
+
+
+def test_pitcher_league_percentiles_rank_lower_era_higher():
+    from services.advanced_compare_service import AdvancedCompareService
+
+    service = AdvancedCompareService(None)
+    service._core_cache[(2025, True)] = {"ERA": [2., 3., 4., float("inf")]}
+    pitcher = PlayerBundle(PlayerProfile(1, "Pitcher", position="P"), fangraphs={"ERA": 2.5})
+    assert service.core_percentiles(pitcher, 2025)["ERA"] == pytest.approx(200 / 3)
+    assert service.core_percentiles(pitcher, 2026) == {}
 
 
 @pytest.mark.parametrize('language', ['en', 'ko', 'ja'])

@@ -2,13 +2,20 @@ from __future__ import annotations
 
 from typing import Any
 import asyncio
+import logging
+import math
 import pandas as pd
 
-from services.dataframe_utils import first_existing, row_to_dict
 from services.running_metrics import SPRINT_SPEED_URL
 
 EXPECTED_URL="https://baseballsavant.mlb.com/leaderboard/expected_statistics"
 CONTACT_URL="https://baseballsavant.mlb.com/leaderboard/statcast"
+LOGGER = logging.getLogger(__name__)
+CORE_COLUMNS = {
+    False: {key: (key,) for key in ("AVG", "OBP", "SLG", "OPS", "wRC+")},
+    True: {key: (key,) for key in ("ERA", "FIP", "xFIP", "WHIP", "K%", "BB%")},
+}
+LOWER_IS_BETTER = {"ERA", "FIP", "xFIP", "WHIP", "BB%"}
 
 def _num(value:Any)->float|None:
     try:
@@ -16,30 +23,74 @@ def _num(value:Any)->float|None:
             return None
         if isinstance(value,str) and value.endswith("%"):
             value=value[:-1]
-        return float(value)
+        number = float(value)
+        return number if math.isfinite(number) else None
     except (TypeError,ValueError):
         return None
 
-def percentile(value:Any,population:list[float])->float|None:
+def percentile(value:Any,population:list[float], *, lower_is_better=False)->float|None:
     number=_num(value)
     clean=[x for x in (_num(v) for v in population) if x is not None]
     if number is None or not clean:
         return None
-    return 100.0*sum(1 for x in clean if x<=number)/len(clean)
+    better_rank = sum(x >= number if lower_is_better else x <= number for x in clean)
+    return 100.0 * better_rank / len(clean)
 
 class AdvancedCompareService:
     def __init__(self, player_service) -> None:
         self.players=player_service
         self._dist_cache:dict[int,dict[str,list[float]]]={}
+        self._core_cache: dict[tuple[int, bool], dict[str, list[float]]] = {}
 
     async def search(self,query:str)->list[dict[str,Any]]:
         return await self.players.search(query)
 
     async def load(self,player_id:int,season:int):
         bundle = await self.players.get_bundle(player_id,season)
+        await asyncio.to_thread(self._core_distributions, season, bundle.profile.is_pitcher)
         if not bundle.profile.is_pitcher:
             await asyncio.to_thread(self._distributions, season)
         return bundle
+
+    def _core_distributions(self, season: int, pitcher: bool) -> None:
+        key = (season, pitcher)
+        if key in self._core_cache:
+            return
+        try:
+            frame = self.players.fangraphs._fetch_api(season, season, pitcher)
+        except Exception:
+            LOGGER.warning("Could not load comparison population for %s", key, exc_info=True)
+            return
+        columns = dict(CORE_COLUMNS[pitcher])
+        columns["fWAR"] = ("WAR", "fWAR")
+        if pitcher:
+            columns.update({"K%": ("K%", "K_pct"), "BB%": ("BB%", "BB_pct")})
+        else:
+            columns["wRC+"] = ("wRC+", "wRC_plus")
+        populations = {}
+        for metric, aliases in columns.items():
+            column = next((name for name in aliases if name in frame), None)
+            if column is not None:
+                series = frame[column]
+                if metric in {"K%", "BB%"}:
+                    series = series.map(self.players.fangraphs._pct)
+                values = [_num(value) for value in series]
+                clean = [value for value in values if value is not None]
+                if clean:
+                    populations[metric] = clean
+        if populations:
+            self._core_cache[key] = populations
+
+    def core_percentiles(self, bundle, season: int) -> dict[str, float | None]:
+        pitcher = bundle.profile.is_pitcher
+        populations = self._core_cache.get((season, pitcher), {})
+        if not pitcher:
+            populations = {**populations, **self._dist_cache.get(season, {})}
+        values = self.core_metrics(bundle)
+        return {
+            metric: percentile(values.get(metric), population, lower_is_better=metric in LOWER_IS_BETTER)
+            for metric, population in populations.items()
+        }
 
     def _distributions(self,season:int)->dict[str,list[float]]:
         if season in self._dist_cache:
@@ -73,12 +124,13 @@ class AdvancedCompareService:
                 "min_season":season,"max_season":season,"position":"","team":"","min":1,"csv":"true",
             },fallback=None)
             if frame is not None and not frame.empty:
-                col=next((c for c in ("hp_to_1b","sprint_speed","sprint_speed_value") if c in frame.columns),None)
+                col=next((c for c in ("sprint_speed","sprint_speed_value") if c in frame.columns),None)
                 if col:
                     out["Sprint Speed"]=pd.to_numeric(frame[col],errors="coerce").dropna().astype(float).tolist()
         except Exception:
             pass
-        self._dist_cache[season]=out
+        if any(out.values()):
+            self._dist_cache[season]=out
         return out
 
     def core_metrics(self,bundle)->dict[str,Any]:
