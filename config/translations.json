@@ -2435,9 +2435,9 @@
     "ja": "選手写真の代替画像"
   },
   {
-    "en": "Bars compare values within each metric, not overall ability.",
-    "ko": "막대는 지표별 수치 크기를 비교하며 종합 능력이나 우열을 뜻하지 않습니다.",
-    "ja": "棒は指標ごとの数値を比較し、総合能力や優劣を示すものではありません。"
+    "en": "Bars show league percentiles for each player’s selected season.",
+    "ko": "막대 길이는 각 선수의 선택 시즌 리그 백분위입니다.",
+    "ja": "棒の長さは各選手の選択シーズンにおけるリーグ内のパーセンタイルです。"
   },
   {
     "en": "Percentiles use each player’s selected season.",

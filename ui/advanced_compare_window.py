@@ -71,7 +71,7 @@ class AdvancedCompareWindow(QMainWindow):
             table.setItemDelegate(ComparisonBarDelegate(table))
             table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
             table.verticalHeader().setVisible(False)
-        self.bar_notice = QLabel(tr('Bars compare values within each metric, not overall ability.'))
+        self.bar_notice = QLabel(tr('Bars show league percentiles for each player’s selected season.'))
         self.bar_notice.setWordWrap(True)
         core_layout.insertWidget(0, self.bar_notice)
         self.percentile_notice = QLabel(tr('Percentiles use each player’s selected season.'))
@@ -359,15 +359,13 @@ class AdvancedCompareWindow(QMainWindow):
         table.setMinimumHeight(205)
 
     @staticmethod
-    def _decorate_bars(table, maps, metrics, *, percentile=False):
+    def _decorate_bars(table, maps, metrics):
         for row, metric in enumerate(metrics):
             values = [finite_number(mapping.get(metric)) for mapping in maps]
-            valid = [value for value in values if value is not None]
-            bounds = (0., 100.) if percentile else (min([0., *valid]), max([0., *valid]))
             for column, value in enumerate(values, 1):
                 item = table.item(row, column)
                 item.setData(VALUE_ROLE, value)
-                item.setData(RANGE_ROLE, bounds)
+                item.setData(RANGE_ROLE, (0., 100.))
                 item.setData(COLOR_ROLE, column - 1)
 
     def _render(self)->None:
@@ -387,7 +385,11 @@ class AdvancedCompareWindow(QMainWindow):
         for r,metric in enumerate(metrics):
             self.core_table.setItem(r,0,QTableWidgetItem(metric))
             for c,mapping in enumerate(metric_maps,1):self.core_table.setItem(r,c,QTableWidgetItem(self._format(mapping.get(metric))))
-        self._decorate_bars(self.core_table, metric_maps, metrics)
+        core_percentiles = [
+            self.service.core_percentiles(slot.bundle, slot.season.value())
+            for slot in self.slots if slot.bundle is not None
+        ]
+        self._decorate_bars(self.core_table, core_percentiles, metrics)
 
         percentiles=[self.service.statcast_percentiles(s.bundle,s.season.value()) for s in self.slots if s.bundle is not None]
         pmetrics=[]
@@ -403,7 +405,7 @@ class AdvancedCompareWindow(QMainWindow):
                 for c,mapping in enumerate(percentiles,1):
                     value=finite_number(mapping.get(metric)); text="—" if value is None else f"{round(value):.0f}th"
                     self.stat_table.setItem(r,c,QTableWidgetItem(text))
-            self._decorate_bars(self.stat_table, percentiles, pmetrics, percentile=True)
+            self._decorate_bars(self.stat_table, percentiles, pmetrics)
         labels = [f'{localized_player_name(s.bundle.profile.id,s.bundle.profile.full_name)} ({s.season.value()})'
                   for s in self.slots if s.bundle is not None]
         self.radar.set_data(labels, percentiles)
@@ -420,7 +422,7 @@ class AdvancedCompareWindow(QMainWindow):
         )
 
     def retranslate(self)->None:
-        self.bar_notice.setText(tr('Bars compare values within each metric, not overall ability.'))
+        self.bar_notice.setText(tr('Bars show league percentiles for each player’s selected season.'))
         self.percentile_notice.setText(tr('Percentiles use each player’s selected season.'))
         self.radar_group.setTitle(tr('Season-specific percentile radar'))
         self.tabs.setTabText(0,tr("Advanced Compare")); self.tabs.setTabText(1,tr("Season Race"))

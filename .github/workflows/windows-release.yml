@@ -2,7 +2,7 @@ name: Windows release
 
 on:
   push:
-    branches: ['release/windows-v1.92']
+    tags: ['v1.93']
 
 permissions:
   contents: read
@@ -46,17 +46,17 @@ jobs:
           QT_QPA_PLATFORM: offscreen
         run: |
           $version = python -c "import tomllib; print(tomllib.load(open('pyproject.toml', 'rb'))['project']['version'])"
-          if ($version -ne '1.92') { throw "Unexpected release version: $version" }
+          if ("v$version" -ne $env:GITHUB_REF_NAME) { throw "Unexpected release version: $version" }
           $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
           ./tools/build_setup.ps1 -Python (Get-Command python).Source -Iscc $iscc
           ./tools/test_installer.ps1 -Installer (Resolve-Path "release/DugoutAtlas-v$version-Setup.exe")
       - uses: actions/upload-artifact@v4
         with:
-          name: dugout-atlas-windows-v1.92
+          name: dugout-atlas-windows-v1.93
           path: |
-            release/DugoutAtlas-v1.92-Setup.exe
-            release/DugoutAtlas-v1.92-source.zip
-            release/DugoutAtlas-v1.92-SHA256SUMS.txt
+            release/DugoutAtlas-v1.93-Setup.exe
+            release/DugoutAtlas-v1.93-source.zip
+            release/DugoutAtlas-v1.93-SHA256SUMS.txt
           if-no-files-found: error
           compression-level: 0
 
@@ -71,16 +71,16 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
-          name: dugout-atlas-windows-v1.92
+          name: dugout-atlas-windows-v1.93
           path: release
       - name: Publish verified files for this commit
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          (cd release && sha256sum -c DugoutAtlas-v1.92-SHA256SUMS.txt)
-          gh release create v1.92 \
-            release/DugoutAtlas-v1.92-Setup.exe \
-            release/DugoutAtlas-v1.92-source.zip \
-            release/DugoutAtlas-v1.92-SHA256SUMS.txt \
-            --target "$GITHUB_SHA" --latest --title "Dugout Atlas v1.92" \
-            --notes-file docs/PATCH_v1.92.md
+          (cd release && sha256sum -c DugoutAtlas-v1.93-SHA256SUMS.txt)
+          gh release create v1.93 \
+            release/DugoutAtlas-v1.93-Setup.exe \
+            release/DugoutAtlas-v1.93-source.zip \
+            release/DugoutAtlas-v1.93-SHA256SUMS.txt \
+            --verify-tag --latest --title "Dugout Atlas v1.93" \
+            --notes-file docs/PATCH_v1.93.md
