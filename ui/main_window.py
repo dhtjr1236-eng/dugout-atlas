@@ -223,6 +223,7 @@ class MainWindow(QMainWindow):
         self.games_sidebar_button.setText(tr('Show games sidebar' if self.games_sidebar_button.isChecked() else 'Hide games sidebar'))
         self.games_sidebar_button.setAccessibleDescription(tr('Show or hide the dates and games sidebar.'))
         self.home_view.retranslate()
+        self.player_view.portrait.retranslate()
 
     def _navigate_home(self, destination: str, season: int) -> None:
         controller = getattr(self, 'controller', None)

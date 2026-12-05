@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from config.i18n import tr
+from config.preferences import read_preferences
 
 import asyncio
 import logging
@@ -34,6 +35,9 @@ class AppController(QObject):
         self.selected_game_pk: int | None = None
         self.selected_player_id: int | None = None
         self._threads: set[TaskThread] = set()
+        self._portrait_threads: set[TaskThread] = set()
+        self._portrait_source = read_preferences()['portrait_source']
+        self._portrait_generation = 0
         self._home_request = 0
         self._schedule_busy = False
         self._game_busy = False
@@ -102,8 +106,18 @@ class AppController(QObject):
         self._run(lambda: load_home_snapshot(self.db, season), success, on_error=failure)
 
     def apply_preferences(self) -> None:
-        from config.preferences import read_preferences
         preferences = read_preferences()
+        source = preferences['portrait_source']
+        if source != self._portrait_source:
+            self._portrait_source = source
+            self._portrait_generation += 1
+            portrait = self.window.player_view.portrait
+            portrait.clear_photo()
+            if self.selected_player_id is not None and portrait.player_id == self.selected_player_id:
+                self.load_player_portrait(self.selected_player_id)
+            advanced = getattr(self.window, '_advanced_compare_window', None)
+            if advanced is not None:
+                advanced.race.set_portrait_source(source)
         self.refresh_timer.start(preferences["refresh_seconds"] * 1000)
         self.player_refresh_timer.start(preferences["player_refresh_seconds"] * 1000)
 
@@ -113,12 +127,16 @@ class AppController(QObject):
         on_success: Callable[[Any], None],
         *,
         on_error: Callable[[str], None] | None = None,
+        portrait_request: bool = False,
     ) -> None:
         thread = TaskThread(task, self)
+        if portrait_request:
+            self._portrait_threads.add(thread)
         self._threads.add(thread)
 
         def cleanup() -> None:
             self._threads.discard(thread)
+            self._portrait_threads.discard(thread)
             thread.deleteLater()
 
         thread.succeeded.connect(on_success)
@@ -303,10 +321,14 @@ class AppController(QObject):
     def load_player_portrait(self, player_id: int) -> None:
         """Shared by the base loader and the installed season-selection loader."""
         from services.headshots import load_profile_portrait
-        self._run(lambda: load_profile_portrait(player_id),
-                  lambda data: self.window.player_view.portrait.set_photo(player_id, data)
-                  if self.selected_player_id == player_id else None,
-                  on_error=lambda _message: None)
+        self._portrait_generation += 1
+        generation, source = self._portrait_generation, self._portrait_source
+        def loaded(data):
+            if self.selected_player_id == player_id and generation == self._portrait_generation:
+                self.window.player_view.portrait.set_photo(player_id, data, source=source)
+
+        self._run(lambda: load_profile_portrait(player_id, saved_only=(source == 'saved')),
+                  loaded, on_error=lambda _message: None, portrait_request=True)
 
     def load_player_trend(self, period: str) -> None:
         bundle = self.window.player_view.current_bundle

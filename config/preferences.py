@@ -15,7 +15,9 @@ def read_preferences() -> dict:
         except (TypeError, ValueError):
             return default
     language = str(settings.value('preferences/language', 'ko'))
+    portrait_source = str(settings.value('preferences/portrait_source', 'mlb'))
     return {
+        'portrait_source': portrait_source if portrait_source in {'mlb', 'saved'} else 'mlb',
         'refresh_seconds': number('refresh_seconds', 30, 15, 3600),
         'player_refresh_seconds': number('player_refresh_seconds', 300, 60, 3600),
         'font_scale': number('font_scale', 100, 80, 160),

@@ -1,12 +1,20 @@
 # Dugout Atlas 사용자 가이드
 
-대상: v1.7 / Windows 11 / Python 3.12 이상. 과거 변경 내역은 [CHANGELOG](../CHANGELOG.md)에서 확인합니다.
+대상: v1.93 / Windows 10·11 x64. 과거 변경 내역은 [CHANGELOG](../CHANGELOG.md)에서 확인합니다.
 
 ## 설치·실행·업데이트
 
-처음에는 프로젝트 전체를 압축 해제하고 `install.bat`, `run.bat` 순으로 실행합니다. `main.py`나 `config/paths.py`만 따로 옮기지 마세요. `paths.py`는 실행기가 아니라 경로를 계산하는 모듈입니다.
+### Windows 설치판 권장
 
-업데이트 전 앱을 종료하고 프로그램 폴더와 사용자 지정 데이터 폴더를 백업하세요. 직접 수정한 파일이 있다면 먼저 비교합니다. 새 폴더에서 실행할 경우 기본 데이터 위치도 달라질 수 있으며, 기존 데이터는 자동 복사되지 않습니다. 버전이 다른 덮어쓰기 패치를 임의로 적용하지 마세요.
+1. [v1.93 릴리스](https://github.com/dhtjr1236-eng/dugout-atlas/releases/tag/v1.93)에서 `DugoutAtlas-v1.93-Setup.exe`를 받습니다.
+2. 설치 마법사를 마친 뒤 완료 화면이나 시작 메뉴에서 Dugout Atlas를 실행합니다. Python이나 `install.bat`은 필요 없습니다.
+3. 업데이트할 때는 앱을 종료한 뒤 새 버전 설치 파일을 실행합니다. 프로그램과 사용자 데이터는 별도 위치에 저장됩니다.
+
+### 소스에서 실행하는 경우
+
+Python 3.12 이상을 설치하고 릴리스의 `DugoutAtlas-v1.93-source.zip` 전체를 압축 해제한 뒤 `install.bat`, `run.bat` 순서로 실행합니다. `main.py`나 `config/paths.py`만 따로 옮기지 마세요. `paths.py`는 경로를 계산하는 모듈입니다.
+
+소스 실행 폴더를 바꾸거나 설치판으로 전환하면 기존 DB가 자동으로 복사되지 않습니다. 두 앱을 종료하고 기존·새 데이터 위치를 백업한 뒤 [설치판 데이터 이전 안내](WINDOWS_INSTALLER_BUILD_KO.md#데이터-위치와-기존-소스-실행-사용자)를 확인하세요. 데이터가 안 보인다고 기존 DB를 삭제하거나 빈 DB로 덮어쓰지 마세요.
 
 ## 기본 사용
 
@@ -24,23 +32,22 @@
 설정에서 언어(한국어/영어/일본어), 밝은·어두운 테마와 강조색, 글자 크기, 자동갱신 간격, 알림을 바꿀 수 있습니다. 캐시와 데이터 위치 작업은 진행 중인 조회가 끝난 뒤 실행하세요.
 
 - **캐시 관리:** 앱 설정에서 삭제하거나 소스별 새로고침을 선택합니다. 사용자 데이터 위치를 인식하는 앱 기능을 사용하세요.
-- **데이터 위치:** 소스 실행에서는 새 빈 폴더로 데이터를 복사하고 재시작 후 새 위치를 적용합니다. 기존 자료를 삭제하는 자동 이관은 하지 않습니다.
+- **데이터 위치:** 소스 실행은 설정에서 빈 폴더를 선택해 데이터를 복사하고 재시작 후 적용할 수 있습니다. 이전 자료는 남습니다. 설치판은 기본 사용자 폴더를 사용하며 앱에서 데이터 위치를 바꿀 수 없습니다.
 - **진단정보:** 앱·Python·의존성 및 소스 상태 확인에 사용합니다.
 
 `clear_cache.bat`은 이제 설정 화면 이용 방법만 안내합니다. DB를 직접 삭제하지 않습니다. `cache/`와 `database/` 폴더에는 Python 코드가 있으므로 통째로 지우지 마세요.
 
 ## 실제 저장 위치
 
-| 항목 | 소스 실행의 위치 |
-| --- | --- |
-| DB | 설정한 데이터 루트의 `data/mlb_advanced_gameday.sqlite3` |
-| 다운로드 캐시·사진 | 데이터 루트의 `cache/` |
-| 로그 | 데이터 루트의 `logs/dugout_atlas.log` |
-| 기본 데이터 루트 | 별도 설정이 없으면 프로젝트 폴더 |
-| 사용자 이름 override | `%LOCALAPPDATA%\Dugout Atlas\config\player_names_override.json` |
-| 기본 내보내기 폴더 | `%LOCALAPPDATA%\Dugout Atlas\exports` |
+| 항목 | Windows 설치판 | Windows 소스 실행 |
+| --- | --- | --- |
+| 프로그램 기본 위치 | `%LOCALAPPDATA%\Programs\Dugout Atlas` | 압축을 푼 프로젝트 폴더 |
+| 데이터 루트 | `%LOCALAPPDATA%\Dugout Atlas` | 사용자 지정 폴더, 미지정 시 프로젝트 폴더 |
+| DB | 데이터 루트의 `data/mlb_advanced_gameday.sqlite3` | 왼쪽과 동일한 상대 경로 |
+| 다운로드 캐시·사진 | 데이터 루트의 `cache/` | 왼쪽과 동일한 상대 경로 |
+| 로그 | 데이터 루트의 `logs/dugout_atlas.log` | 왼쪽과 동일한 상대 경로 |
 
-Windows 소스 실행의 일반 설정은 기존 QSettings를 유지합니다. LOCALAPPDATA가 없으면 홈 폴더 아래 fallback을 사용합니다. frozen 실행 경로는 [패키징 준비 안내](WINDOWS_PACKAGING_GUIDE_KO.md)를 확인하세요. 아직 설치형 배포 검증 전입니다.
+두 방식 모두 선수 이름을 사용자 지정하는 파일은 `%LOCALAPPDATA%\Dugout Atlas\config\player_names_override.json`, 기본 내보내기 폴더는 `%LOCALAPPDATA%\Dugout Atlas\exports`입니다. `LOCALAPPDATA`가 없으면 홈 폴더 아래 `AppData/Local`을 사용합니다. 일반 설정은 기존 Windows QSettings를 유지합니다.
 
 ## 선수 이름 수정
 
@@ -68,13 +75,13 @@ Windows 소스 실행의 일반 설정은 기존 QSettings를 유지합니다. L
 
 | 증상 | 먼저 확인할 내용 |
 | --- | --- |
-| PyQt6 등 모듈을 찾지 못함 | `install.bat` 실행 여부, `run.bat`으로 같은 가상환경을 사용하는지 |
+| PyQt6 등 모듈을 찾지 못함 | 소스 실행에만 해당: `install.bat` 실행 여부와 `run.bat`이 같은 가상환경을 사용하는지 확인 |
 | 경기 목록이 비어 있음 | 선택 날짜, 조회 상태, 인터넷 연결 |
 | 특정 출처만 비어 있음 | 선수·시즌, 출처 상태, 제공처 접근 제한 또는 자료 누락 |
 | 예전 기록처럼 보임 | 출처별 새로고침 사용, 제공처 자체 갱신 시점 |
 | 최초 조회가 오래 걸림 | 시즌 데이터 수집 대기; 레이스는 월간부터 시작 |
 | 이전 DB가 안 보임 | 설정된 데이터 위치와 이전 실행 폴더 비교; 초기화하지 말 것 |
 
-`run_debug.bat`으로 콘솔 메시지를 확인하고 설정된 데이터 루트의 로그를 확인하세요. `diagnose_sources.bat`은 실제 외부 조회를 수행할 수 있는 진단 도구입니다. 개인정보와 개인 경로를 확인한 뒤 로그를 공유하세요.
+설치판과 소스 실행 모두 앱 설정의 진단정보와 데이터 루트의 로그를 확인할 수 있습니다. 소스 실행에서는 `run_debug.bat`으로 콘솔 메시지를 확인할 수 있고, `diagnose_sources.bat`은 실제 외부 조회를 수행할 수 있습니다. 개인정보와 개인 경로를 확인한 뒤 로그를 공유하세요.
 
 개발 검증은 `verify.bat` 또는 프로젝트 가상환경의 `python -m pytest -q`로 수행합니다. 자세한 코드 구조와 수정 원칙은 [ARCHITECTURE](../ARCHITECTURE.md)를 참고하세요.

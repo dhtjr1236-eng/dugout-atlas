@@ -33,6 +33,7 @@ class Slot:
     player_id:int | None = None
     bundle:Any=None
     clear_button:QPushButton | None = None
+    search_version: int = 0
 
 class AdvancedCompareWindow(QMainWindow):
     def __init__(self,player_service,season:int,parent=None)->None:
@@ -142,7 +143,11 @@ class AdvancedCompareWindow(QMainWindow):
         self.slots.append(slot)
         season.valueChanged.connect(lambda _value,idx=index:self._season_changed(idx))
         timer=QTimer(edit); timer.setSingleShot(True); timer.setInterval(300)
-        edit.textChanged.connect(lambda _t,timer=timer:timer.start())
+        def queue_search(_text: str) -> None:
+            slot.search_version += 1
+            timer.start()
+
+        edit.textChanged.connect(queue_search)
         timer.timeout.connect(lambda idx=index:self._search(idx))
         comp.activated[str].connect(lambda label,idx=index:self._select(idx,label))
         self.add_button.setEnabled(len(self.slots)<4)
@@ -172,14 +177,22 @@ class AdvancedCompareWindow(QMainWindow):
             self.comparison_grid.addWidget(self.stat_group, 1, 1)
             self.comparison_grid.setColumnStretch(1, 1)
 
-    def _search(self,index:int)->None:
-        text=self.slots[index].edit.text().strip()
-        if len(text)<2: return
-        self._run(lambda:self.service.search(text),lambda rows,idx=index,q=text:self._search_done(idx,q,rows))
+    def _search(self, index: int) -> None:
+        slot = self.slots[index]
+        text = slot.edit.text().strip()
+        if len(text) < 2:
+            return
+        slot.search_version += 1
+        version = slot.search_version
+        self._run(
+            lambda: self.service.search(text),
+            lambda rows: self._search_done(index, text, version, rows),
+        )
 
-    def _search_done(self,index:int,query:str,rows:list[dict[str,Any]])->None:
-        slot=self.slots[index]
-        if slot.edit.text().strip()!=query:return
+    def _search_done(self, index: int, query: str, version: int, rows: list[dict[str, Any]]) -> None:
+        slot = self.slots[index]
+        if slot.search_version != version or slot.edit.text().strip() != query:
+            return
         slot.mapping={}; labels=[]
         for row in rows:
             label=f"{localized_player_name(int(row.get('id',0) or 0), row.get('name',''))} — {row.get('team','')} {row.get('position','')} [MLBAM {row.get('id', 0)}]".strip()

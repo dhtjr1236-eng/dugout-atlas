@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from io import BytesIO
 import logging
+from hashlib import sha256
 
 import numpy as np
 from PIL import Image, ImageDraw
@@ -29,55 +30,94 @@ def circular_thumbnail(data: bytes) -> np.ndarray:
     return np.asarray(picture).copy()
 
 
-async def load_headshot(mlbam_id: int, cache: HeadshotCache | None = None) -> np.ndarray | None:
-    """Return None on any transport/cache/decode failure for seamless vector fallback."""
+# Dec 2026 MLB lockout graphic and standard unknown-ID silhouette, sampled at
+# both app widths. Hash normalized pixels, not PNG bytes, to handle old caches.
+_RACE_PLACEHOLDERS = frozenset({
+    'af68784c07f3fa0df8ec60e9aed96152fd2de7d94274548f1f83770bee92ab11',
+    'db0712e483d1cd38e75cbac97246fdc7a08efa1fc385a29e9fb2037597fd20f8',
+})
+_PROFILE_PLACEHOLDERS = frozenset({
+    '8287a8560d287caa3e4e180cfc24c59d901ff3f0d8ce1c199ad5f53f26da6679',
+    '042902f002b7ac05b57bf1417cfd11becdcaabf9bda35b239d1ea68f88ca2a86',
+})
+
+
+def _png(image: Image.Image) -> bytes:
+    output = BytesIO()
+    image.save(output, format='PNG')
+    return output.getvalue()
+
+
+def _race_photo(data: bytes) -> np.ndarray | None:
+    thumbnail = circular_thumbnail(data)
+    return None if sha256(thumbnail.tobytes()).hexdigest() in _RACE_PLACEHOLDERS else thumbnail
+
+
+def _profile_photo(data: bytes) -> bytes | None:
+    with Image.open(BytesIO(data)) as source:
+        if source.width * source.height > 4_000_000:
+            raise ValueError('Portrait dimensions too large')
+        image = source.convert('RGBA')
+    image.thumbnail((320, 400), Image.Resampling.LANCZOS)
+    return None if sha256(image.tobytes()).hexdigest() in _PROFILE_PLACEHOLDERS else _png(image)
+
+
+def _profile_cache() -> HeadshotCache:
+    from config.settings import CACHE_DIR
+    return HeadshotCache(CACHE_DIR / 'portraits')
+
+
+def _cached(path, prepare):
     try:
-        cache = cache or HeadshotCache()
-        path = cache.path_for(mlbam_id)
-        if path.exists():
-            try:
-                return circular_thumbnail(path.read_bytes())
-            except (OSError, ValueError):
-                logging.getLogger(__name__).warning("Cannot decode cached headshot")
-        data = await async_get_bytes(HEADSHOT_URL.format(mlbam_id=mlbam_id), timeout=10, retries=1)
-        thumbnail = circular_thumbnail(data)
-        normalized = BytesIO()
-        Image.fromarray(thumbnail).save(normalized, format='PNG')
-        cache.write(mlbam_id, normalized.getvalue())
-        return thumbnail
-    except Exception:
-        logging.getLogger(__name__).warning("Headshot unavailable; using vector marker")
+        return prepare(path.read_bytes())
+    except (OSError, ValueError, Image.DecompressionBombError):
         return None
 
 
-async def load_profile_portrait(mlbam_id: int) -> bytes | None:
-    """Official MLB ID portrait, separate from the tiny race-marker cache."""
-    from config.settings import CACHE_DIR
-    from cache.file_cache import FileCache
+async def load_headshot(
+    mlbam_id: int, cache: HeadshotCache | None = None, *, saved_only: bool = False,
+) -> np.ndarray | None:
+    """Return a real cached/downloaded Race marker, or None for the vector fallback."""
     try:
-        cache = HeadshotCache(CACHE_DIR / 'portraits')
-        path = cache.path_for(mlbam_id)
-        def normalize(data):
-            with Image.open(BytesIO(data)) as image:
-                if image.width * image.height > 4_000_000:
-                    raise ValueError('Portrait dimensions too large')
-                image = image.convert('RGBA')
-                image.thumbnail((320, 400), Image.Resampling.LANCZOS)
-                output = BytesIO()
-                image.save(output, format='PNG')
-                return output.getvalue()
-        if FileCache.is_fresh(path, 30):
+        cache = cache or HeadshotCache()
+        thumbnail = _cached(cache.path_for(mlbam_id), _race_photo)
+        if thumbnail is not None:
+            return thumbnail
+        if saved_only:
+            portrait = _cached(_profile_cache().path_for(mlbam_id), _profile_photo)
+            return _race_photo(portrait) if portrait is not None else None
+        data = await async_get_bytes(HEADSHOT_URL.format(mlbam_id=mlbam_id), timeout=10, retries=1)
+        thumbnail = _race_photo(data)
+        if thumbnail is not None:
             try:
-                return normalize(path.read_bytes())
-            except (OSError, ValueError):
+                cache.write(mlbam_id, _png(Image.fromarray(thumbnail)))
+            except OSError:
                 pass
+        return thumbnail
+    except Exception:
+        logging.getLogger(__name__).warning('Headshot unavailable; using vector marker')
+        return None
+
+
+async def load_profile_portrait(mlbam_id: int, *, saved_only: bool = False) -> bytes | None:
+    """Use a bounded, separately cached profile photo; keep real images during outages."""
+    from cache.file_cache import FileCache
+    existing = None
+    try:
+        cache = _profile_cache()
+        path = cache.path_for(mlbam_id)
+        existing = _cached(path, _profile_photo)
+        if saved_only or (existing is not None and FileCache.is_fresh(path, 30)):
+            return existing
         url = HEADSHOT_URL.replace('w_60,', 'w_320,').format(mlbam_id=mlbam_id)
-        data = normalize(await async_get_bytes(url, timeout=10, retries=1))
+        data = _profile_photo(await async_get_bytes(url, timeout=10, retries=1))
+        if data is None:
+            return existing
         try:
             cache.write(mlbam_id, data)
         except OSError:
             pass
         return data
     except Exception:
-        logging.getLogger(__name__).warning('Official player portrait unavailable; using placeholder')
-        return None
+        logging.getLogger(__name__).warning('Official player portrait unavailable; using saved photo or illustration')
+        return existing

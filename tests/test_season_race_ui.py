@@ -58,6 +58,24 @@ def test_play_pause_restart_speed_and_shared_end(view):
     view.reset();assert view.slider.value()==0 and not view._seen
 
 
+def test_opening_animation_options_while_playing_restores_play_label(view, app):
+    from config.i18n import tr
+
+    view._buttons()
+    view.play.click()
+    assert view.timer.isActive() and view.play.text() == tr('Pause')
+
+    view.animation_button.click()
+    assert view._export_dialog is not None and not view.timer.isActive()
+    view._export_dialog.reject()
+    app.processEvents()
+
+    assert view.play.text() == tr('Play')
+    view.play.click()
+    assert view.timer.isActive() and view.play.text() == tr('Pause')
+
+
+
 def test_peak_once_ties_and_effects_off(view):
     day=next(d for d,p in view.points[0].items() if p.war==1.8)
     idx=view.axis.dates.index(day)
@@ -101,6 +119,35 @@ def test_png_jpeg_stills(view,tmp_path):
         with Image.open(path) as img:
             assert img.width>500 and img.height>300
             assert img.format==('PNG' if ext=='png' else 'JPEG')
+
+
+def test_reloading_war_during_playback_restores_play_label(view, monkeypatch, app):
+    import time
+    from config.i18n import tr
+    from services.season_race import RacePlan
+
+    view._demo = False
+    jobs = tuple((player, day, point)
+                 for player, points in zip(view.players, view.points)
+                 for day, point in points.items())
+    plan = RacePlan(view.axis, tuple(view.players), jobs, 0)
+    monkeypatch.setattr(view.service, 'prepare', lambda *_: plan)
+    monkeypatch.setattr(view.service, 'fetch', lambda *_: pytest.fail('Cached sample requested network'))
+    view.granularity.setCurrentIndex(view.granularity.findData('weekly'))
+    view._buttons()
+    view.play.click()
+    assert view.timer.isActive() and view.play.text() == tr('Pause')
+    view.preview.click()
+    deadline = time.monotonic() + 2
+    while (view._workers or view.mode != 'Weekly') and time.monotonic() < deadline:
+        app.processEvents()
+        time.sleep(0.005)
+
+    assert not view._workers and view.mode == 'Weekly'
+    assert view.play.isEnabled() and not view.timer.isActive()
+    assert view.play.text() == tr('Play')
+    view.play.click()
+    assert view.timer.isActive() and view.play.text() == tr('Pause')
 
 
 def test_cancel_and_hide_stop_timers(view,app):
@@ -167,3 +214,32 @@ def test_cancel_discards_queued_worker_result(view,monkeypatch,app):
     view.cancel();release.set()
     loop=QEventLoop();QTimer.singleShot(150,loop.quit);loop.exec()
     assert not accepted and not view._workers
+
+
+def test_reversed_war_range_load_clears_previous_chart(view, monkeypatch, tmp_path):
+    from PyQt6.QtCore import QDate
+    from config.i18n import tr
+
+    view._demo = False
+    view._buttons()
+    view.range_enabled.setChecked(True)
+    view.range_start.setDate(QDate(2025, 6, 1))
+    view.range_end.setDate(QDate(2025, 5, 1))
+    view.toggle_play()
+    assert view.timer.isActive() and view.save_button.isEnabled()
+    view.choose_animation()
+    dialog = view._export_dialog
+    assert dialog is not None
+    # Load must reject invalid bounds without keeping the old chart or export.
+    monkeypatch.setattr(view, '_launch', lambda *_: pytest.fail('Invalid dates requested network'))
+    assert view.preview.isEnabled()
+    view.preview.click()
+
+    assert view.axis is None and view.points == [{}, {}] and not view.resolved
+    assert view.slider.value() == view.slider.maximum() == 0
+    assert not view.timer.isActive() and view.play.text() == tr('Play')
+    assert view._export_dialog is None and not dialog.isVisible()
+    assert not view.save_button.isEnabled() and not view.animation_button.isEnabled()
+    assert not view.save_image(tmp_path / 'stale-war.png')
+    assert not (tmp_path / 'stale-war.png').exists()
+    assert tr('Start date must precede end date.') in view.status.text()

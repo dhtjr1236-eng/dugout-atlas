@@ -26,6 +26,7 @@ from services.season_race import (
 from workers.qt_worker import TaskThread
 from ui.character_renderer import CharacterRenderer
 from services.headshots import load_headshot
+from config.preferences import read_preferences
 from services.ops_race import OpsRaceService, OpsResult
 from services.race_presentation import period_extrema, validate_limits
 from services.race_animation import RaceSnapshot, AnimationOptions, export_animation
@@ -58,6 +59,8 @@ class SeasonRaceView(QWidget):
         self._export_dialog = None
         self._image_workers = set()
         self._image_requested = set()
+        self._image_generation = 0
+        self._portrait_source = read_preferences()['portrait_source']
         self.renderer = CharacterRenderer()
         self._confirmation = None
         self._cancel = None
@@ -109,7 +112,7 @@ class SeasonRaceView(QWidget):
             self.range_enabled.toggled.connect(edit.setEnabled)
         self.marker_mode = QComboBox()
         self.marker_mode.addItem(tr('Vector helmet'), 'vector')
-        self.marker_mode.addItem(tr('MLB headshot'), 'headshot')
+        self.marker_mode.addItem(self._headshot_label(), 'headshot')
         self.marker_mode.currentIndexChanged.connect(self._marker_changed)
         for widget in (self.range_enabled, self.range_start, self.range_end, self.marker_mode):
             filters.addWidget(widget)
@@ -267,7 +270,20 @@ class SeasonRaceView(QWidget):
         start = self.range_start.date().toString('yyyy-MM-dd') if self.range_enabled.isChecked() else None
         end = self.range_end.date().toString('yyyy-MM-dd') if self.range_enabled.isChecked() else None
         if start and end and start > end:
-            self._last_error = 'Start date must precede end date.'; self._draw(); return
+            # Reject the new range without leaving stale data available to export.
+            self.axis = None
+            self.points = [{} for _ in self.players]
+            self.resolved = []
+            self._seen.clear()
+            self._progress_text = ''
+            self._counts = None
+            self.mode = 'Failed'
+            self._last_error = 'Start date must precede end date.'
+            self.cancel()
+            self.play.setText(tr('Play'))
+            self.slider.setRange(0, 0)
+            self._buttons()
+            return
         self._demo = False; self.axis = None; self.points = [{} for _ in self.players]; self.resolved = []
         self._seen.clear(); self._sparkles.clear(); self._last_error = ''; self._progress_text = ''; self._counts = None
         players = [RacePlayer(p.mlbam_id, p.name, b.currentData()) for p, b in zip(self.players, self.role_boxes)]
@@ -301,8 +317,21 @@ class SeasonRaceView(QWidget):
         try:
             self.axis, self.points = self._ops_result.sampled(self.granularity.currentData(), start, end)
         except Exception as exc:
-            self._last_error = str(exc); self._draw(); return
+            # A bad selection must not leave the previous range available for export.
+            self.timer.stop()
+            self.play.setText(tr('Play'))
+            if self._export_dialog is not None:
+                self._export_dialog.reject()
+            self.axis = None
+            self.points = [{} for _ in self.players]
+            self.mode = 'Failed'
+            self._last_error = str(exc)
+            self.slider.setRange(0, 0)
+            self._buttons()
+            self._draw()
+            return
         self.timer.stop()
+        self.play.setText(tr('Play'))
         self._last_error = ''
         self.mode = 'Ready' if any(self.points) else 'No OPS data for the selected range.'
         self.slider.setRange(0, max(0, len(self.axis.dates)-1))
@@ -377,6 +406,19 @@ class SeasonRaceView(QWidget):
 
         return result
 
+    def _headshot_label(self):
+        return tr('Saved player photo' if self._portrait_source == 'saved' else 'MLB headshot')
+
+    def set_portrait_source(self, source):
+        if source == self._portrait_source:
+            return
+        self._portrait_source = source
+        self._image_generation += 1
+        self._image_requested.clear()
+        self.renderer.clear_headshots()
+        self.marker_mode.setItemText(1, self._headshot_label())
+        self._marker_changed()
+
     def _marker_changed(self) -> None:
         """Download each chosen ID once per view, with immediate vector placeholders."""
         if self.marker_mode.currentData() == 'headshot' and not self._demo:
@@ -385,10 +427,12 @@ class SeasonRaceView(QWidget):
                 if pid in self._image_requested:
                     continue
                 self._image_requested.add(pid)
-                worker = TaskThread(lambda pid=pid: load_headshot(pid), self)
+                generation = self._image_generation
+                saved_only = self._portrait_source == 'saved'
+                worker = TaskThread(lambda pid=pid, saved_only=saved_only: load_headshot(pid, saved_only=saved_only), self)
                 self._image_workers.add(worker)
-                def loaded(rgba, pid=pid):
-                    if rgba is not None:
+                def loaded(rgba, pid=pid, generation=generation):
+                    if rgba is not None and generation == self._image_generation:
                         self.renderer.set_headshot(pid, rgba)
                         self._draw()
                 def finished(worker=worker):
@@ -425,6 +469,7 @@ class SeasonRaceView(QWidget):
         if self._export_cancel: self._export_cancel.set()
         if self._export_dialog is not None: self._export_dialog.reject()
         self.timer.stop(); self.effect_timer.stop(); self._sparkles.clear()
+        self.play.setText(tr('Play'))
         if self._workers: self.mode = 'Cancelled'
         if hasattr(self, 'status'): self._draw()
 
@@ -632,6 +677,7 @@ class SeasonRaceView(QWidget):
         if not self.axis or not self.axis.dates or self._workers:
             return
         self.timer.stop()
+        self.play.setText(tr('Play'))
         dialog = RaceExportDialog(tuple(self.axis.dates), self)
         self._export_dialog = dialog
         def accepted():
@@ -726,7 +772,7 @@ class SeasonRaceView(QWidget):
         self.axis_min.setAccessibleName(tr('Minimum OPS'))
         self.axis_max.setAccessibleName(tr('Maximum OPS'))
         self.marker_mode.setItemText(0, tr('Vector helmet'))
-        self.marker_mode.setItemText(1, tr('MLB headshot'))
+        self.marker_mode.setItemText(1, self._headshot_label())
         self.speed_label.setText(tr('Speed')); self.effects.setText(tr('Animation OFF'))
         for box in self.role_boxes:
             box.setItemText(0,tr('Batting')); box.setItemText(1,tr('Pitching'))
