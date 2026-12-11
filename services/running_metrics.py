@@ -11,10 +11,12 @@ from urllib.parse import urlencode
 from services.dataframe_utils import row_to_dict
 from services.fangraphs_service import FanGraphsService
 from services.freshness import source_ttl_days
+from services.stat_rules import finite, scoped
+from services.provider_cache import sourced
 from services.statcast_service import StatcastService
 
 SPRINT_SPEED_URL = "https://baseballsavant.mlb.com/leaderboard/sprint_speed"
-RUNNING_CACHE_SOURCE = "running_metrics_v1"
+RUNNING_CACHE_SOURCE = "running_metrics_v2"
 
 
 def _canonical(value: Any) -> str:
@@ -38,6 +40,7 @@ def _append_source(container: dict[str, Any], source: dict[str, str]) -> None:
         sources.append(source)
 
 
+@sourced("Savant")
 def get_sprint_speed(
     service: StatcastService,
     player_id: int,
@@ -115,6 +118,7 @@ def get_sprint_speed(
     return result
 
 
+@sourced("FanGraphs")
 def get_baserunning(
     service: FanGraphsService,
     player_id: int,
@@ -132,23 +136,20 @@ def get_baserunning(
     if cached:
         return cached
 
-    frame = service._season_frame(season, False)
+    frame = scoped(service._season_frame(season, False), season, False)
     row = service._find_player_row(frame, player_id, full_name)
     if row is None:
         return {}
     raw = row_to_dict(row)
 
     def integer_metric(*aliases: str) -> int | None:
-        value = _first_canonical(raw, aliases)
-        try:
-            return int(float(value)) if value is not None else None
-        except (TypeError, ValueError):
-            return None
+        value = finite(_first_canonical(raw, aliases))
+        return int(value) if value is not None and value >= 0 and value.is_integer() else None
 
     sb = integer_metric("SB", "stolen bases", "stolen_bases")
     cs = integer_metric("CS", "caught stealing", "caught_stealing")
-    attempts = (sb or 0) + (cs or 0) if sb is not None or cs is not None else 0
-    success = float((sb or 0) / attempts * 100.0) if attempts else None
+    attempts = sb + cs if sb is not None and cs is not None else 0
+    success = sb / attempts * 100.0 if attempts else None
 
     result: dict[str, Any] = {
         "SB": sb,

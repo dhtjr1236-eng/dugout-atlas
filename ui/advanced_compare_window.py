@@ -1,13 +1,15 @@
 from __future__ import annotations
 
+from services.provider_cache import snapshot
+
 import csv
 from dataclasses import dataclass
 from io import StringIO
 from pathlib import Path
 from typing import Any
-from PyQt6.QtCore import QIODevice, QSaveFile, QTimer, Qt, QStringListModel
+from PyQt6.QtCore import QIODevice, QSaveFile, Qt
 from PyQt6.QtWidgets import (
-    QCompleter,QGroupBox,QGridLayout,QHBoxLayout,QHeaderView,QLabel,QLineEdit,QMainWindow,
+    QGroupBox,QGridLayout,QHBoxLayout,QHeaderView,QLabel,QMainWindow,
     QPushButton,QScrollArea,QSpinBox,QTableWidget,QTableWidgetItem,QVBoxLayout,QWidget,QTabWidget,QFileDialog,QMessageBox
 )
 
@@ -17,6 +19,7 @@ from services.advanced_compare_service import AdvancedCompareService
 from services.player_name_localization import localized_player_name
 from workers.qt_worker import TaskThread
 from ui.season_race_view import SeasonRaceView
+from ui.components.player_search_box import PlayerSearchBox
 from ui.components.comparison_visuals import (
     ComparisonBarDelegate, PercentileRadar, finite_number, VALUE_ROLE, RANGE_ROLE, COLOR_ROLE,
 )
@@ -24,15 +27,13 @@ from ui.components.comparison_visuals import (
 @dataclass
 class Slot:
     box:QGroupBox
-    edit:QLineEdit
-    model:QStringListModel
-    completer:QCompleter
+    edit:PlayerSearchBox
     status:QLabel
-    mapping:dict[str,int]
     season:QSpinBox
     player_id:int | None = None
     bundle:Any=None
     clear_button:QPushButton | None = None
+    search_version: int = 0
 
 class AdvancedCompareWindow(QMainWindow):
     def __init__(self,player_service,season:int,parent=None)->None:
@@ -130,21 +131,18 @@ class AdvancedCompareWindow(QMainWindow):
         if len(self.slots)>=4: return
         index=len(self.slots)
         box=QGroupBox(tr(f"Player {chr(65+index)}")); layout=QVBoxLayout(box)
-        edit=QLineEdit(); edit.setPlaceholderText(tr("Search player (e.g. Judge)"))
+        edit=PlayerSearchBox(debounce_ms=300)
         season=QSpinBox(); season.setRange(2002,2100); season.setValue(self.default_season); season.setAccessibleName(tr("Season"))
-        model=QStringListModel(self); comp=QCompleter(model,self); comp.setCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive); edit.setCompleter(comp)
         status=QLabel(tr("No player selected")); status.setObjectName("subtitle")
         layout.addWidget(edit); layout.addWidget(season); layout.addWidget(status); self.slot_row.addWidget(box,0,index)
-        slot=Slot(box,edit,model,comp,status,{},season)
+        slot=Slot(box,edit,status,season)
         slot.clear_button = QPushButton(tr('Clear player'))
         slot.clear_button.clicked.connect(lambda _checked=False, idx=index: self._clear_slot(idx))
         layout.addWidget(slot.clear_button)
         self.slots.append(slot)
         season.valueChanged.connect(lambda _value,idx=index:self._season_changed(idx))
-        timer=QTimer(edit); timer.setSingleShot(True); timer.setInterval(300)
-        edit.textChanged.connect(lambda _t,timer=timer:timer.start())
-        timer.timeout.connect(lambda idx=index:self._search(idx))
-        comp.activated[str].connect(lambda label,idx=index:self._select(idx,label))
+        edit.search_requested.connect(lambda query, idx=index: self._search(idx, query))
+        edit.player_selected.connect(lambda pid, idx=index: self._load_slot(idx, pid))
         self.add_button.setEnabled(len(self.slots)<4)
         self._reflow()
 
@@ -172,25 +170,20 @@ class AdvancedCompareWindow(QMainWindow):
             self.comparison_grid.addWidget(self.stat_group, 1, 1)
             self.comparison_grid.setColumnStretch(1, 1)
 
-    def _search(self,index:int)->None:
-        text=self.slots[index].edit.text().strip()
-        if len(text)<2: return
-        self._run(lambda:self.service.search(text),lambda rows,idx=index,q=text:self._search_done(idx,q,rows))
+    def _search(self, index: int, query: str | None = None) -> None:
+        slot = self.slots[index]
+        edit = slot.edit
+        query = edit.query() if query is None else query
+        if not 2 <= len(query) <= 128:
+            return
+        slot.search_version += 1
+        version, revision = slot.search_version, edit.query_version
 
-    def _search_done(self,index:int,query:str,rows:list[dict[str,Any]])->None:
-        slot=self.slots[index]
-        if slot.edit.text().strip()!=query:return
-        slot.mapping={}; labels=[]
-        for row in rows:
-            label=f"{localized_player_name(int(row.get('id',0) or 0), row.get('name',''))} — {row.get('team','')} {row.get('position','')} [MLBAM {row.get('id', 0)}]".strip()
-            slot.mapping[label]=int(row.get("id",0) or 0); labels.append(label)
-        slot.model.setStringList(labels)
-        if labels: slot.completer.complete()
+        def done(rows: list[dict[str, Any]]) -> None:
+            if slot.search_version == version and edit.query_version == revision and edit.query() == query:
+                edit.set_results(rows)
 
-    def _select(self,index:int,label:str)->None:
-        player_id=self.slots[index].mapping.get(label)
-        if not player_id:return
-        self._load_slot(index, player_id)
+        self._run(lambda: self.service.search(query), done, lambda _message: done([]))
 
     def _load_slot(self,index:int,player_id:int)->None:
         if index < 3:
@@ -202,12 +195,13 @@ class AdvancedCompareWindow(QMainWindow):
         slot.status.setToolTip('')
         self._load_versions[index] += 1
         version = self._load_versions[index]
+        versions = snapshot()
         season = slot.season.value()
         if index < 3:
             self._sync_race()
         self._render()
         self._run(lambda:self.service.load(player_id,season),
-                  lambda bundle:self._loaded(index,bundle,version,season),
+                  lambda bundle:self._loaded(index,bundle,version,season) if versions == snapshot() else None,
                   lambda message:self._load_failed(index,version,message))
 
     def _load_failed(self,index,version,message):
@@ -220,9 +214,7 @@ class AdvancedCompareWindow(QMainWindow):
         self._load_versions[index] += 1
         slot.player_id = None
         slot.bundle = None
-        slot.edit.clear()
-        slot.mapping.clear()
-        slot.model.setStringList([])
+        slot.edit.reset_candidates()
         slot.status.setText(tr('No player selected'))
         slot.status.setToolTip('')
         if index < 3:
@@ -234,6 +226,7 @@ class AdvancedCompareWindow(QMainWindow):
             return
         slot=self.slots[index]; slot.bundle=bundle
         slot.status.setText(localized_player_name(bundle.profile.id,bundle.profile.full_name))
+        slot.edit.update_selected_name(bundle.profile.id, bundle.profile.full_name)
         if index < 3:
             self._sync_race()
         self._render()
@@ -390,6 +383,18 @@ class AdvancedCompareWindow(QMainWindow):
             for slot in self.slots if slot.bundle is not None
         ]
         self._decorate_bars(self.core_table, core_percentiles, metrics)
+        notices = []
+        for c, slot in enumerate((s for s in self.slots if s.bundle is not None), 1):
+            status = self.service.status(slot.season.value(), slot.bundle.profile.is_pitcher)
+            for r, metric in enumerate(metrics):
+                info = status.get(metric)
+                if not info:
+                    continue
+                text = f"{info['source']} · N = {info['population']} · {info['as_of'] or '—'}"
+                if info["status"] in {"failed", "stale"}:
+                    state = tr("이전 값") if info["status"] == "stale" else tr("조회 실패 · 다시 시도")
+                    notices.append(f"{slot.season.value()} {metric} · {state} · {text}")
+                self.core_table.item(r, c).setToolTip(text)
 
         percentiles=[self.service.statcast_percentiles(s.bundle,s.season.value()) for s in self.slots if s.bundle is not None]
         pmetrics=[]
@@ -419,6 +424,7 @@ class AdvancedCompareWindow(QMainWindow):
             f"{tr('Season')}: " + ', '.join(f'{chr(65+i)}: {s.season.value()}' for i,s in enumerate(self.slots) if s.bundle is not None) + f" · {tr('Players')}: {len(players)}\n"
             + f"{tr('Sources')}: {', '.join(sources) if sources else 'MLB / FanGraphs / Baseball-Reference / Baseball Savant'}\n"
             + tr("Status: only provider-returned values are shown; unavailable metrics remain blank.")
+            + "".join("\n" + message for message in dict.fromkeys(notices))
         )
 
     def retranslate(self)->None:
@@ -437,6 +443,12 @@ class AdvancedCompareWindow(QMainWindow):
             slot.clear_button.setText(tr('Clear player'))
             slot.box.setTitle(tr(f"Player {chr(65+i)}")); slot.edit.setPlaceholderText(tr("Search player (e.g. Judge)"))
             slot.season.setAccessibleName(tr('Season'))
-            if slot.bundle is None:slot.status.setText(tr("No player selected"))
+            if slot.bundle is None:
+                if slot.player_id is None:
+                    slot.status.setText(tr("No player selected"))
+            else:
+                profile = slot.bundle.profile
+                slot.status.setText(localized_player_name(profile.id, profile.full_name))
+            slot.edit.refresh_presentation()
         self._render()
         self._sync_race()

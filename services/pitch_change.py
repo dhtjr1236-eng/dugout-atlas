@@ -6,6 +6,8 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from services.statcast_service import regular_pitches
+
 METRICS = {'release_speed': 'mph', 'release_spin_rate': 'rpm'}
 MIN_SAMPLE = 30
 
@@ -41,17 +43,14 @@ def analyze_change(frame: pd.DataFrame, player_id: int, season: int,
     if frame is None or frame.empty:
         return result
     result['raw_rows'] = len(frame)
-    if 'pitcher' not in frame or not pd.to_numeric(frame.pitcher, errors='coerce').eq(player_id).all():
+    if 'pitcher' not in frame or not pd.to_numeric(frame.pitcher, errors='coerce').eq(player_id).any():
         raise ValueError('Pitcher identity could not be verified')
     if not {'game_date', 'game_type', 'pitch_type'}.issubset(frame.columns):
         result.update(status='unavailable', excluded_rows=len(frame))
         return result
-    work = frame.reset_index(drop=True).copy()
-    dates = pd.to_datetime(work.game_date, format='ISO8601', errors='coerce')
-    keep = dates.dt.year.eq(season) & work.game_type.eq('R')
-    result['excluded_rows'] = int((~keep).sum())
-    work = work.loc[keep].copy()
-    work['_date'] = dates.loc[keep].dt.normalize()
+    work = regular_pitches(frame, player_id, season)
+    result["excluded_rows"] = len(frame) - len(work)
+    work["_date"] = pd.to_datetime(work.game_date, format="ISO8601", errors="coerce").dt.normalize()
     result['total'] = len(work)
     if work.empty:
         return result

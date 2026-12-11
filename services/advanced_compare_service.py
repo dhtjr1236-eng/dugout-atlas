@@ -4,7 +4,10 @@ from typing import Any
 import asyncio
 import logging
 import math
-import pandas as pd
+from services import provider_cache
+from services.fangraphs_service import FG_LEADERS_URL, FanGraphsService
+from services.populations import Population, SPRINT, load_feed, distributions as collect_feeds
+from services.stat_rules import WRC_PLUS
 
 from services.running_metrics import SPRINT_SPEED_URL
 
@@ -28,6 +31,10 @@ def _num(value:Any)->float|None:
     except (TypeError,ValueError):
         return None
 
+def _first_numeric_value(*values: Any) -> Any:
+    return next((value for value in values if _num(value) is not None), None)
+
+
 def percentile(value:Any,population:list[float], *, lower_is_better=False)->float|None:
     number=_num(value)
     clean=[x for x in (_num(v) for v in population) if x is not None]
@@ -39,6 +46,8 @@ def percentile(value:Any,population:list[float], *, lower_is_better=False)->floa
 class AdvancedCompareService:
     def __init__(self, player_service) -> None:
         self.players=player_service
+        self._versions = {s: provider_cache.stamp(s) for s in ("Savant", "FanGraphs")}
+        self._core_status = {}
         self._dist_cache:dict[int,dict[str,list[float]]]={}
         self._core_cache: dict[tuple[int, bool], dict[str, list[float]]] = {}
 
@@ -52,36 +61,45 @@ class AdvancedCompareService:
             await asyncio.to_thread(self._distributions, season)
         return bundle
 
+    def _sync_refresh(self):
+        for source, cache in (("Savant", self._dist_cache), ("FanGraphs", self._core_cache)):
+            version = provider_cache.stamp(source)
+            if version != self._versions[source]:
+                cache.clear()
+                if source == "FanGraphs":
+                    self._core_status.clear()
+                self._versions[source] = version
+
+    @provider_cache.sourced("FanGraphs")
     def _core_distributions(self, season: int, pitcher: bool) -> None:
+        self._sync_refresh()
         key = (season, pitcher)
-        if key in self._core_cache:
-            return
-        try:
-            frame = self.players.fangraphs._fetch_api(season, season, pitcher)
-        except Exception:
-            LOGGER.warning("Could not load comparison population for %s", key, exc_info=True)
-            return
         columns = dict(CORE_COLUMNS[pitcher])
         columns["fWAR"] = ("WAR", "fWAR")
         if pitcher:
             columns.update({"K%": ("K%", "K_pct"), "BB%": ("BB%", "BB_pct")})
         else:
-            columns["wRC+"] = ("wRC+", "wRC_plus")
-        populations = {}
-        for metric, aliases in columns.items():
-            column = next((name for name in aliases if name in frame), None)
-            if column is not None:
-                series = frame[column]
-                if metric in {"K%", "BB%"}:
-                    series = series.map(self.players.fangraphs._pct)
-                values = [_num(value) for value in series]
-                clean = [value for value in values if value is not None]
-                if clean:
-                    populations[metric] = clean
-        if populations:
-            self._core_cache[key] = populations
+            columns["wRC+"] = WRC_PLUS
+        params = FanGraphsService._api_params(season, season, pitcher)
+        out = Population()
+        owner = self._core_cache.setdefault(key, Population())
+        load_feed(out, owner, "FanGraphs", FG_LEADERS_URL, params, season, columns,
+                  lambda: self.players.fangraphs._season_frame(season, pitcher), pitcher)
+        with provider_cache.publishing() as current:
+            if current:
+                self._core_status[key] = out.metadata
+                if any(out.values()):
+                    owner.update(out)
+                else:
+                    self._core_cache.pop(key, None)
+
+    def status(self, season, pitcher):
+        self._sync_refresh()
+        extra = {} if pitcher else getattr(self._dist_cache.get(season), "metadata", {})
+        return {**self._core_status.get((season, pitcher), {}), **extra}
 
     def core_percentiles(self, bundle, season: int) -> dict[str, float | None]:
+        self._sync_refresh()
         pitcher = bundle.profile.is_pitcher
         populations = self._core_cache.get((season, pitcher), {})
         if not pitcher:
@@ -92,67 +110,58 @@ class AdvancedCompareService:
             for metric, population in populations.items()
         }
 
-    def _distributions(self,season:int)->dict[str,list[float]]:
-        if season in self._dist_cache:
-            return self._dist_cache[season]
-        out={k:[] for k in ("xwOBA","xBA","xSLG","Avg EV","Sprint Speed")}
-        try:
-            frame=self.players.statcast._savant_csv(EXPECTED_URL,{
-                "type":"batter","year":season,"position":"","team":"",
-                "filterType":"pa","min":1,"csv":"true",
-            },fallback=None)
-            if frame is not None and not frame.empty:
-                mapping={"xwOBA":("est_woba","xwoba","x_woba"),"xBA":("est_ba","xba","x_ba"),"xSLG":("est_slg","xslg","x_slg")}
-                for metric,cols in mapping.items():
-                    col=next((c for c in cols if c in frame.columns),None)
-                    if col:
-                        out[metric]=pd.to_numeric(frame[col],errors="coerce").dropna().astype(float).tolist()
-        except Exception:
-            pass
-        try:
-            frame=self.players.statcast._savant_csv(CONTACT_URL,{
-                "type":"batter","year":season,"position":"","team":"","min":1,"csv":"true",
-            },fallback=None)
-            if frame is not None and not frame.empty:
-                col=next((c for c in ("avg_hit_speed","avg_exit_velocity") if c in frame.columns),None)
-                if col:
-                    out["Avg EV"]=pd.to_numeric(frame[col],errors="coerce").dropna().astype(float).tolist()
-        except Exception:
-            pass
-        try:
-            frame=self.players.statcast._savant_csv(SPRINT_SPEED_URL,{
-                "min_season":season,"max_season":season,"position":"","team":"","min":1,"csv":"true",
-            },fallback=None)
-            if frame is not None and not frame.empty:
-                col=next((c for c in ("sprint_speed","sprint_speed_value") if c in frame.columns),None)
-                if col:
-                    out["Sprint Speed"]=pd.to_numeric(frame[col],errors="coerce").dropna().astype(float).tolist()
-        except Exception:
-            pass
-        if any(out.values()):
-            self._dist_cache[season]=out
-        return out
+    @provider_cache.sourced("Savant")
+    def _distributions(self, season: int) -> dict[str, list[float]]:
+        self._sync_refresh()
+        feeds = (
+            (EXPECTED_URL, {
+                "type": "batter", "year": season, "position": "", "team": "",
+                "filterType": "pa", "min": 1, "csv": "true",
+            }, {
+                "xwOBA": ("est_woba", "xwoba", "x_woba"),
+                "xBA": ("est_ba", "xba", "x_ba"),
+                "xSLG": ("est_slg", "xslg", "x_slg"),
+            }),
+            (CONTACT_URL, {
+                "type": "batter", "year": season, "position": "", "team": "",
+                "min": 1, "csv": "true",
+            }, {"Avg EV": ("avg_hit_speed", "avg_exit_velocity")}),
+            (SPRINT_SPEED_URL, {
+                "min_season": season, "max_season": season, "position": "", "team": "",
+                "min": 1, "csv": "true",
+            }, SPRINT),
+        )
+        cached = collect_feeds([
+            (self.players.statcast, "Savant", url, params, season, mapping,
+             lambda url=url, params=params: self.players.statcast._savant_csv(url, params, fallback=None))
+            for url, params, mapping in feeds
+        ])
+        with provider_cache.publishing() as current:
+            if current:
+                self._dist_cache[season] = cached
+        return cached
 
     def core_metrics(self,bundle)->dict[str,Any]:
         fg=bundle.fangraphs or {}; sc=bundle.statcast or {}; br=bundle.bref or {}; basic=bundle.basic or {}; defense=bundle.defense or {}
         if bundle.profile.is_pitcher:
             return {
-                "fWAR":fg.get("fWAR"),"bWAR":br.get("bWAR"),"ERA":fg.get("ERA",basic.get("era")),
-                "FIP":fg.get("FIP"),"xFIP":fg.get("xFIP"),"WHIP":fg.get("WHIP",basic.get("whip")),
+                "fWAR":fg.get("fWAR"),"bWAR":br.get("bWAR"),"ERA":_first_numeric_value(fg.get("ERA"), basic.get("era")),
+                "FIP":fg.get("FIP"),"xFIP":fg.get("xFIP"),"WHIP":_first_numeric_value(fg.get("WHIP"), basic.get("whip")),
                 "K%":fg.get("K%"),"BB%":fg.get("BB%"),"xERA":sc.get("xERA"),
             }
         return {
-            "AVG":basic.get("avg",fg.get("AVG")),"OBP":basic.get("obp",fg.get("OBP")),"SLG":basic.get("slg",fg.get("SLG")),
-            "OPS":basic.get("ops",fg.get("OPS")),"wRC+":fg.get("wRC+"),"fWAR":fg.get("fWAR"),"bWAR":br.get("bWAR"),
+            "AVG":_first_numeric_value(basic.get("avg"), fg.get("AVG")),"OBP":_first_numeric_value(basic.get("obp"), fg.get("OBP")),"SLG":_first_numeric_value(basic.get("slg"), fg.get("SLG")),
+            "OPS":_first_numeric_value(basic.get("ops"), fg.get("OPS")),"wRC+":fg.get("wRC+"),"fWAR":fg.get("fWAR"),"bWAR":br.get("bWAR"),
             "xBA":sc.get("xBA"),"xSLG":sc.get("xSLG"),"xwOBA":sc.get("xwOBA"),
-            "Avg EV":sc.get("Average Exit Velocity"),"Sprint Speed":sc.get("Sprint Speed Value",sc.get("Sprint Speed")),"OAA":defense.get("OAA"),
+            "Avg EV":sc.get("Average Exit Velocity"),"Sprint Speed":_first_numeric_value(sc.get("Sprint Speed Value"), sc.get("Sprint Speed")),"OAA":defense.get("OAA"),
         }
 
     def statcast_percentiles(self,bundle,season:int)->dict[str,float|None]:
         if bundle.profile.is_pitcher:
             return {}
         values=self.core_metrics(bundle)
-        dists=self._dist_cache.get(season, {})
+        self._sync_refresh()
+        dists=self._dist_cache.get(season, {}).copy()
         return {metric:percentile(values.get(metric),population) for metric,population in dists.items() if population}
 
     @staticmethod

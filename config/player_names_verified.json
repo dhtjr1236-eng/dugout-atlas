@@ -1,0 +1,79 @@
+{
+  "players": [
+    {
+      "id": 672282,
+      "en": "Reid Detmers",
+      "ko": "리드 뎃머스",
+      "position": "P",
+      "ko_source": "https://www.mlbkor.com/news/articleView.html?idxno=35573",
+      "identity_source": "https://www.mlb.com/player/reid-detmers-672282",
+      "legacy_aliases": [
+        "리도 데토마즈"
+      ]
+    },
+    {
+      "id": 694973,
+      "en": "Paul Skenes",
+      "ko": "폴 스킨스",
+      "position": "P",
+      "ko_source": "https://www.mlbkor.com/news/articleView.html?idxno=33437",
+      "identity_source": "https://www.mlb.com/player/paul-skenes-694973"
+    },
+    {
+      "id": 694819,
+      "en": "Jacob Misiorowski",
+      "ko": "제이콥 미즈로우스키",
+      "position": "P",
+      "ko_source": "https://www.mlbkor.com/news/articleView.html?idxno=35573",
+      "identity_source": "https://www.mlb.com/player/jacob-misiorowski-694819"
+    },
+    {
+      "id": 691406,
+      "en": "Junior Caminero",
+      "ko": "주니어 카미네로",
+      "position": "3B",
+      "ko_source": "https://www.mlbkor.com/news/articleView.html?idxno=35427",
+      "identity_source": "https://www.mlb.com/player/junior-caminero-691406"
+    },
+    {
+      "id": 701762,
+      "en": "Nick Kurtz",
+      "ko": "닉 커츠",
+      "position": "1B",
+      "ko_source": "https://www.mlbkor.com/news/articleView.html?idxno=35427",
+      "identity_source": "https://www.mlb.com/player/nick-kurtz-701762"
+    },
+    {
+      "id": 694192,
+      "en": "Jackson Chourio",
+      "ko": "잭슨 추리오",
+      "position": "LF",
+      "ko_source": "https://www.mlbkor.com/news/articleView.html?idxno=34063",
+      "identity_source": "https://www.mlb.com/player/jackson-chourio-694192"
+    },
+    {
+      "id": 695578,
+      "en": "James Wood",
+      "ko": "제임스 우드",
+      "position": "RF",
+      "ko_source": "https://www.mlbkor.com/news/articleView.html?idxno=33162",
+      "identity_source": "https://www.mlb.com/player/james-wood-695578"
+    },
+    {
+      "id": 701350,
+      "en": "Roman Anthony",
+      "ko": "로만 앤서니",
+      "position": "LF",
+      "ko_source": "https://www.mlbkor.com/news/articleView.html?idxno=33595",
+      "identity_source": "https://www.mlb.com/player/roman-anthony-701350"
+    },
+    {
+      "id": 695243,
+      "en": "Mason Miller",
+      "ko": "메이슨 밀러",
+      "position": "P",
+      "ko_source": "https://www.mlbkor.com/news/articleView.html?idxno=35648",
+      "identity_source": "https://www.mlb.com/player/mason-miller-695243"
+    }
+  ]
+}

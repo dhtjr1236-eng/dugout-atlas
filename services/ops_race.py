@@ -1,6 +1,8 @@
 """Cumulative regular-season OPS from MLB game counts, never averaged ratios."""
 from __future__ import annotations
 
+from services.provider_cache import sourced, stamp
+
 import json
 import logging
 import threading
@@ -156,7 +158,7 @@ class OpsRaceService:
 
     def __init__(self, db: SQLiteManager) -> None:
         self.db = db
-        self._schedule_cache: dict[int, tuple[float, dict]] = {}
+        self._schedule_cache: dict[tuple[int, int], tuple[float, dict]] = {}
 
     @staticmethod
     def _get(url: str, params: dict, cancel: threading.Event) -> dict:
@@ -167,6 +169,7 @@ class OpsRaceService:
             raise RaceError('Invalid MLB game log.')
         return payload
 
+    @sourced("MLB")
     def load(self, players: list[RacePlayer], season: int, cancel: threading.Event,
              emit: Callable[[dict], None]) -> OpsResult:
         if len(players) not in (2, 3) or any(p.role != 'bat' or type(p.mlbam_id) is not int
@@ -178,7 +181,8 @@ class OpsRaceService:
         requests = hits = 0
         RaceService.check(cancel)
         emit({'kind': 'ops_status', 'text': 'Checking completed MLB games…'})
-        cached_schedule = self._schedule_cache.get(season)
+        schedule_key = (season, stamp("MLB"))
+        cached_schedule = self._schedule_cache.get(schedule_key)
         if cached_schedule and time.monotonic() - cached_schedule[0] < ttl*86400:
             payload = cached_schedule[1]
         else:
@@ -187,7 +191,7 @@ class OpsRaceService:
                 'fields': 'dates,date,games,gamePk,gameType,officialDate,status,abstractGameState,detailedState',
             }, cancel)
             requests += 1
-            self._schedule_cache[season] = (time.monotonic(), payload)
+            self._schedule_cache[schedule_key] = (time.monotonic(), payload)
         axis, games = completed_schedule(payload, season, today)
         series = []
         for player in players:
@@ -201,7 +205,7 @@ class OpsRaceService:
                             or cached['cutoff'] != axis.end):
                         raise ValueError('Cache identity mismatch')
                     rows = game_rows(cached['payload'], player.mlbam_id, season)
-                    stamp = cached['fetched_at']
+                    fetched_at = cached['fetched_at']
                 except (KeyError, TypeError, ValueError, RaceError):
                     LOGGER.warning('Invalid OPS game-log cache; fetching a fresh copy')
                     rows = None
@@ -212,16 +216,16 @@ class OpsRaceService:
                 }, cancel)
                 requests += 1
                 rows = game_rows(payload, player.mlbam_id, season)
-                stamp = datetime.now(UTC).isoformat(timespec='seconds')
+                fetched_at = datetime.now(UTC).isoformat(timespec='seconds')
                 # Validate counts before persisting any newly fetched result.
-                points = cumulative_ops(rows, axis, games, stamp)
+                points = cumulative_ops(rows, axis, games, fetched_at)
                 RaceService.check(cancel)
                 self.db.set_player_stats(player.mlbam_id, SOURCE, season, 'bat:R', {
-                    'mlbam_id': player.mlbam_id, 'season': season, 'payload': payload, 'fetched_at': stamp, 'cutoff': axis.end,
+                    'mlbam_id': player.mlbam_id, 'season': season, 'payload': payload, 'fetched_at': fetched_at, 'cutoff': axis.end,
                 })
             else:
                 hits += 1
-                points = cumulative_ops(rows, axis, games, stamp)
+                points = cumulative_ops(rows, axis, games, fetched_at)
             series.append(points)
         RaceService.check(cancel)
         emit({'kind': 'ops_status', 'text': 'Calculating cumulative OPS…'})

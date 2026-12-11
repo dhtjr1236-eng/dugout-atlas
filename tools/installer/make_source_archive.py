@@ -13,7 +13,7 @@ ROOT_FILES = ('main.py', 'requirements.txt', 'requirements-build.txt', 'constrai
               'pyproject.toml', '.gitignore', 'README.md', 'README.ko.md', 'ARCHITECTURE.md', 'CHANGELOG.md',
               'install.bat', 'run.bat', 'run_debug.bat', 'verify.bat', 'diagnose_sources.py', 'diagnose_sources.bat',
               'clear_cache.bat', 'open_bref_data.bat')
-RESOURCES = ('config/translations.json', 'config/player_names_seed.json', 'config/brand_logo.png',
+RESOURCES = ('config/translations.json', 'config/player_names_seed.json', 'config/player_names_verified.json', 'config/brand_logo.png',
              'config/theme.qss', 'config/dark.qss', 'database/schema.sql')
 
 

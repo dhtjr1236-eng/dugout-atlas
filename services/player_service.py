@@ -2,6 +2,9 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from contextlib import contextmanager
+from contextvars import ContextVar
+from copy import deepcopy
 from dataclasses import asdict
 from datetime import UTC, datetime
 from typing import Any, Callable
@@ -14,9 +17,24 @@ from services.bref_service import BaseballReferenceService
 from services.fangraphs_service import FanGraphsService
 from services.freshness import source_ttl_days
 from services.mlb_api import MLBApiService
-from services.statcast_service import PITCH_NAMES, StatcastService
+from services.provider_cache import shared_async, sourced, stamp
+from services.player_search import search_players
+from services.statcast_service import PITCH_NAMES, StatcastService, arsenal, numeric_column, regular_pitches
 
 LOGGER = logging.getLogger(__name__)
+
+
+_observer = ContextVar("bundle_progress", default=None)
+
+
+@contextmanager
+def observe_bundle(callback):
+    """Only the requesting player page receives partial results."""
+    token = _observer.set(callback)
+    try:
+        yield
+    finally:
+        _observer.reset(token)
 
 
 class PlayerService:
@@ -34,18 +52,23 @@ class PlayerService:
         self.statcast = StatcastService(db)
 
     async def search(self, query: str) -> list[dict[str, Any]]:
-        return await self.mlb_api.search_people(query)
+        return await search_players(self.mlb_api, query)
 
     async def get_bundle(self, player_id: int, season: int) -> PlayerBundle:
-        profile = await self.mlb_api.get_player_profile(player_id)
+        version = stamp("MLB")
+        profile = await shared_async(self, "MLB", ("profile", player_id),
+                                     lambda: self.mlb_api.get_player_profile(player_id))
+        if profile.id != player_id or version != stamp("MLB"):
+            raise ValueError("The requested MLB player changed during loading")
         self.db.upsert_player(player_id, asdict(profile))
         pitcher = profile.is_pitcher
         group = "pitching" if pitcher else "hitting"
 
         bundle = PlayerBundle(profile=profile)
         try:
-            bundle.basic = await self.mlb_api.get_player_season_stats(
-                player_id, season, group
+            bundle.basic = await shared_async(
+                self, "MLB", ("season", player_id, season, group, "R"),
+                lambda: self.mlb_api.get_player_season_stats(player_id, season, group),
             )
         except Exception as exc:
             bundle.errors.append(f"MLB basic stats: {exc}")
@@ -119,22 +142,30 @@ class PlayerService:
                 ]
             )
 
-        results = await asyncio.gather(
-            *(asyncio.to_thread(func) for _, func in tasks),
-            return_exceptions=True,
-        )
-        for (name, _), result in zip(tasks, results, strict=True):
-            if isinstance(result, Exception):
-                LOGGER.exception("Source %s failed for player %s", name, player_id, exc_info=result)
-                bundle.errors.append(f"{name}: {result}")
-                continue
-            setattr(bundle, name, result)
-            if isinstance(result, dict):
-                source_errors = result.get("_errors")
-                if isinstance(source_errors, list):
-                    bundle.errors.extend(
-                        f"{name}: {message}" for message in source_errors if message
-                    )
+        callback = _observer.get()
+        states = {name: "loading" for name, _ in tasks}
+        states["MLB"] = "failed" if bundle.errors else "ok" if bundle.basic else "empty"
+
+        def publish():
+            if callback:
+                callback(season, deepcopy(bundle), states.copy())
+
+        async def fetch(name, func):
+            try:
+                result = await asyncio.to_thread(func)
+            except Exception as exc:
+                LOGGER.warning("Source %s failed for player %s: %s", name, player_id, exc)
+                bundle.errors.append(f"{name}: {exc}")
+                states[name] = "failed"
+            else:
+                setattr(bundle, name, result)
+                errors = result.get("_errors", []) if isinstance(result, dict) else []
+                bundle.errors.extend(f"{name}: {message}" for message in errors if message)
+                states[name] = "partial" if errors else "ok" if result else "empty"
+            publish()
+
+        publish()
+        await asyncio.gather(*(fetch(name, func) for name, func in tasks))
         return bundle
 
     def get_fangraphs_trend(
@@ -169,6 +200,7 @@ class PlayerService:
         from services.pitch_analysis import analyze_pitches
         return analyze_pitches(self.statcast.pitcher_frame(player_id, season), player_id, season)
 
+    @sourced("Savant")
     def get_pitcher_statcast_period(
         self, player_id: int, season: int, period: str
     ) -> dict[str, Any]:
@@ -194,7 +226,7 @@ class PlayerService:
         cache_group = f"pitcher_period_{period}"
         cached = self.db.get_player_stats(
             player_id,
-            "statcast_pitcher_period_v1",
+            "statcast_pitcher_period_R_v2",
             season,
             cache_group,
             source_ttl_days(season, savant=True),
@@ -205,7 +237,7 @@ class PlayerService:
         pb = self.statcast._pybaseball()
         start, end = self.statcast.season_dates(season)
         frame = (self.statcast.pitcher_frame(player_id, season) if hasattr(self.statcast, "pitcher_frame")
-                 else pb.statcast_pitcher(start, end, int(player_id)))
+                 else regular_pitches(pb.statcast_pitcher(start, end, int(player_id)), player_id, season))
         if frame is None or frame.empty:
             return {
                 "period": period,
@@ -246,7 +278,7 @@ class PlayerService:
         }
         statcast["_period"] = label
 
-        pitch_table = self._pitch_arsenal_from_frame(filtered)
+        pitch_table = arsenal(filtered)
         velocity_history = self._velocity_from_frame(filtered, period)
         result = {
             "period": period,
@@ -255,38 +287,16 @@ class PlayerService:
             "pitch_table": pitch_table,
             "velocity_history": velocity_history,
         }
+        if frame.attrs.get("incomplete"):
+            return result
         self.db.set_player_stats(
             player_id,
-            "statcast_pitcher_period_v1",
+            "statcast_pitcher_period_R_v2",
             season,
             cache_group,
             result,
         )
         return result
-
-    def _pitch_arsenal_from_frame(self, frame: pd.DataFrame) -> list[dict[str, Any]]:
-        if frame is None or frame.empty or "pitch_type" not in frame.columns:
-            return []
-        total = len(frame)
-        rows: list[dict[str, Any]] = []
-        for pitch_code, group in frame.dropna(subset=["pitch_type"]).groupby("pitch_type"):
-            velo = pd.to_numeric(group.get("release_speed"), errors="coerce")
-            spin = pd.to_numeric(group.get("release_spin_rate"), errors="coerce")
-            delta = pd.to_numeric(group.get("delta_run_exp"), errors="coerce")
-            rows.append(
-                {
-                    "pitch_type": PITCH_NAMES.get(str(pitch_code), str(pitch_code)),
-                    "pitch_code": str(pitch_code),
-                    "Usage %": float(len(group) / total * 100) if total else None,
-                    "Avg Velocity": float(velo.mean()) if velo.notna().any() else None,
-                    "Max Velocity": float(velo.max()) if velo.notna().any() else None,
-                    "Spin Rate": float(spin.mean()) if spin.notna().any() else None,
-                    "Run Value": float(-delta.sum()) if delta.notna().any() else None,
-                    "Whiff %": self.statcast._pitch_whiff_percent(group),
-                }
-            )
-        rows.sort(key=lambda row: float(row.get("Usage %") or 0), reverse=True)
-        return rows
 
     @staticmethod
     def _velocity_from_frame(frame: pd.DataFrame, period: str) -> list[dict[str, Any]]:

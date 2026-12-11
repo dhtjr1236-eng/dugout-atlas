@@ -27,12 +27,15 @@ def test_fangraphs_matches_mlbam_without_chadwick_lookup(tmp_path: Path) -> None
     assert row["WAR"] == 7.5
 
 
-def test_fangraphs_name_fallback_and_percent_normalization(tmp_path: Path) -> None:
+def test_fangraphs_rejects_name_only_and_normalizes_percent(tmp_path: Path) -> None:
     service = FanGraphsService(_db(tmp_path))
     service._fangraphs_id = lambda _player_id: None  # type: ignore[method-assign]
     frame = pd.DataFrame([{"Name": "José Ramírez", "WAR": 5.0}])
     row = service._find_player_row(frame, 999999, "Jose Ramirez")
-    assert row is not None
+    assert row is None
+    service.db.upsert_player(999999, {"full_name": "Jose Ramirez", "birth_date": "1992-09-17"})
+    frame["BirthDate"] = "1992-09-17"
+    assert service._find_player_row(frame, 999999, "Jose Ramirez")["WAR"] == 5
     assert service._pct(0.257) == 25.7
     assert service._pct("31.2%") == 31.2
 
@@ -60,7 +63,7 @@ def test_bref_direct_daily_file_is_primary_and_uses_mlbam(tmp_path: Path, monkey
     assert "war_daily_bat.txt" in result["_sources"][0]["url"]
 
 
-def test_bref_name_fallback_when_mlbam_id_is_missing(tmp_path: Path, monkeypatch) -> None:
+def test_bref_name_without_verified_identity_is_unavailable(tmp_path: Path, monkeypatch) -> None:
     service = BaseballReferenceService(_db(tmp_path))
     frame = pd.DataFrame(
         [
@@ -78,8 +81,9 @@ def test_bref_name_fallback_when_mlbam_id_is_missing(tmp_path: Path, monkeypatch
     monkeypatch.setattr(service, "_bbref_id", lambda _pid: None)
     monkeypatch.setattr(service, "_search_player_page_row", lambda *_args: (None, "search"))
     result = service.get_bwar(608070, 2026, False, "Jose Ramirez")
-    assert result["bWAR"] == 5.4
-    assert result["OPS+"] == 151
+    assert result["bWAR"] is None
+    assert result["OPS+"] is None
+    assert result["_status"] == "unavailable"
 
 
 def test_bref_player_page_parser_uses_exact_season_and_role(tmp_path: Path, monkeypatch) -> None:
@@ -224,7 +228,7 @@ def test_velocity_history_is_monthly_statcast_and_independent(tmp_path: Path, mo
     class FakePybaseball:
         @staticmethod
         def statcast_pitcher(_start: str, _end: str, _player_id: int):
-            return frame
+            return frame.assign(game_type='R', pitcher=_player_id)
 
     monkeypatch.setattr(service, "_pybaseball", lambda: FakePybaseball())
     rows = service.get_velocity_history(12345, 2026)

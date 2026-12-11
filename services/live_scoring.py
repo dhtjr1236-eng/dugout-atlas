@@ -37,20 +37,19 @@ def _event_code(result: dict[str, Any]) -> str:
     return event or "RUN"
 
 
-def _scoring_runners(play: dict[str, Any]) -> list[str]:
-    names: list[str] = []
+def _scoring_runners(play: dict[str, Any]) -> list[dict]:
+    people = []
     for runner in play.get("runners", []) or []:
         if not isinstance(runner, dict):
             continue
         movement = runner.get("movement", {}) or {}
-        if str(movement.get("end") or "").lower() != "score":
+        if movement.get("isOut") or str(movement.get("end") or "").lower() != "score":
             continue
         details = runner.get("details", {}) or {}
         person = details.get("runner", {}) or {}
-        name = str(person.get("fullName") or "").strip()
-        if name and name not in names:
-            names.append(name)
-    return names
+        if details.get("isScoringEvent") is not False and person and person not in people:
+            people.append(person)
+    return people
 
 
 def extract_scoring_plays(detail: Any) -> list[dict[str, Any]]:
@@ -64,12 +63,14 @@ def extract_scoring_plays(detail: Any) -> list[dict[str, Any]]:
             continue
         result = play.get("result", {}) or {}
         about = play.get("about", {}) or {}
-        scorers = _scoring_runners(play)
+        if about.get("isScoringPlay") is False:
+            continue
+        scorer_people = _scoring_runners(play)
         try:
             rbi = int(result.get("rbi") or 0)
         except (TypeError, ValueError):
             rbi = 0
-        is_scoring = bool(about.get("isScoringPlay")) or bool(scorers) or rbi > 0
+        is_scoring = bool(about.get("isScoringPlay")) or bool(scorer_people) or rbi > 0
         if not is_scoring:
             continue
 
@@ -77,8 +78,12 @@ def extract_scoring_plays(detail: Any) -> list[dict[str, Any]]:
         batter = matchup.get("batter", {}) or {}
         batter_name = str(batter.get("fullName") or "").strip()
         code = _event_code(result)
-        if not scorers and code == "HR" and batter_name:
-            scorers = [batter_name]
+        if code == "HR" and batter_name and not any(
+            p.get("id") == batter.get("id") if p.get("id") and batter.get("id")
+            else p.get("fullName") == batter_name for p in scorer_people
+        ):
+            scorer_people.append(batter)
+        scorers = [p.get("fullName") or "—" for p in scorer_people]
 
         inning = about.get("inning")
         half = str(about.get("halfInning") or "").lower()
@@ -87,20 +92,12 @@ def extract_scoring_plays(detail: Any) -> list[dict[str, Any]]:
         else:
             inning_text = "—"
 
-        scorer_people = []
-        for runner in play.get('runners', []) or []:
-            if isinstance(runner, dict) and str((runner.get('movement') or {}).get('end', '')).lower() == 'score':
-                person = (runner.get('details') or {}).get('runner') or {}
-                if person not in scorer_people:
-                    scorer_people.append(person)
-        if not scorer_people and code == 'HR' and batter_name:
-            scorer_people = [batter]
         description = str(result.get("description") or "").strip()
         rows.append(
             {
                 "inning": inning_text,
                 "scorer_people": scorer_people,
-                "scorers": ", ".join(scorers) if scorers else (batter_name or "—"),
+                "scorers": ", ".join(scorers) if scorers else "—",
                 "play": code,
                 "rbi": rbi,
                 "batter": batter_name,

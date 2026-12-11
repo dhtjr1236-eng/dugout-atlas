@@ -17,6 +17,23 @@ QGroupBox {
     padding-top: 12px;
     font-weight: 600;
 }
+/* Labels and empty table headers are content, not separate canvas tiles.
+   Limit this override to Gameday; inputs/sections keep their own surfaces. */
+QWidget#gamedayPage QLabel {
+    background-color: transparent;
+}
+QWidget#gamedayPage QLabel#subtitle {
+    color: {{--color-text-muted}};
+}
+QWidget#gamedayPage QHeaderView {
+    background-color: {{--color-surface}};
+}
+QWidget#gamedayPage QTableCornerButton::section {
+    background-color: {{--color-surface-muted}};
+    border: 0;
+    border-right: 1px solid {{--color-border}};
+    border-bottom: 1px solid {{--color-border}};
+}
 QFrame[seasonRecap="true"] QLabel {
     background-color: transparent;
     border: none;

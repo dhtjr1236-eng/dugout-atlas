@@ -1,22 +1,24 @@
 from __future__ import annotations
 
+import asyncio
+
+from services.player_search import search_players
 from services.player_enhancements import (
     _choose_default_season,
-    _dedupe_and_rank,
     _extract_metrics,
     _merge_missing,
-    _normalize_search_text,
 )
 
 
-def test_surname_query_matches_full_name() -> None:
-    rows = [
-        {"id": 1, "name": "Yusei Kikuchi"},
-        {"id": 2, "name": "Yusei Sugano"},
-    ]
-    ranked = _dedupe_and_rank(rows, "kikuchi")
+def test_surname_query_matches_full_name():
+    class API:
+        async def search_people(self, text):
+            assert text == "kikuchi"
+            return [{"id": 1, "name": "Yusei Kikuchi"}, {"id": 2, "name": "Yusei Sugano"}]
+
+    ranked = asyncio.run(search_players(API(), "kikuchi"))
     assert ranked[0]["name"] == "Yusei Kikuchi"
-    assert "kikuchi" in _normalize_search_text(ranked[0]["name"])
+    assert ranked[0]["_search_rank"] == 1
 
 
 def test_current_season_is_default_when_available() -> None:

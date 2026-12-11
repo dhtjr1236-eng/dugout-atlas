@@ -1,7 +1,11 @@
 ﻿param([string]$Installer = '')
 $ErrorActionPreference = 'Stop'
 $Root = Split-Path -Parent $PSScriptRoot
-if (-not $Installer) { $Installer = Join-Path $Root 'release/DugoutAtlas-Setup.exe' }
+if (-not $Installer) {
+    $Version = ((Get-Content (Join-Path $Root 'pyproject.toml') | Select-String '^version\s*=\s*"([\d.]+)"').Matches.Groups[1].Value)
+    if (-not $Version) { throw 'Missing project version' }
+    $Installer = Join-Path $Root "release/DugoutAtlas-v$Version-Setup.exe"
+}
 $Validation = Join-Path $Root 'output/installer-validation'
 $InstallDir = [IO.Path]::GetFullPath((Join-Path $Validation '설치 확인/Dugout Atlas'))
 $AppKey = 'HKCU:/Software/Microsoft/Windows/CurrentVersion/Uninstall/{4170AF12-1FF4-4BAA-A9C7-9D49359BB183}_is1'

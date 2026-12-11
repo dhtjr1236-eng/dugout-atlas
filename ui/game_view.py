@@ -27,6 +27,7 @@ class GameView(QWidget):
 
     def __init__(self) -> None:
         super().__init__()
+        self.setObjectName("gamedayPage")
         self.player_selected.connect(self.player_clicked)
         self.game_date = None
         self.game_season = None

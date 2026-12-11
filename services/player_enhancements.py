@@ -1,31 +1,21 @@
 from __future__ import annotations
 
 from config.i18n import tr, tr_list
+from services.stat_rules import metric, scoped
+from services.provider_cache import sourced, stamp, snapshot, request, key as request_key
 
 import asyncio
 import logging
 import math
 import time
-import unicodedata
 from datetime import UTC, date, datetime
 from typing import Any
 from urllib.parse import urlencode
 
 LOGGER = logging.getLogger(__name__)
-PLATOON_CACHE_SOURCE = "fangraphs_platoon_v1"
+PLATOON_CACHE_SOURCE = "fangraphs_platoon_v2"
 FANGRAPHS_SPLIT_MONTHS = {"left": "13", "right": "14"}
 MLB_SPLIT_CODES = {"left": "vl", "right": "vr"}
-_ROSTER_CACHE: dict[int, list[dict[str, Any]]] = {}
-
-
-def _normalize_search_text(value: Any) -> str:
-    folded = unicodedata.normalize("NFKD", str(value or ""))
-    asciiish = "".join(ch for ch in folded if not unicodedata.combining(ch))
-    return " ".join("".join(ch.casefold() if ch.isalnum() else " " for ch in asciiish).split())
-
-
-def _canonical_key(value: Any) -> str:
-    return "".join(ch for ch in _normalize_search_text(value) if ch.isalnum())
 
 
 def _safe_float(value: Any) -> float | None:
@@ -50,17 +40,7 @@ def _extract_metrics(raw: dict[str, Any]) -> dict[str, float | None]:
         "OPS": ("OPS", "ops", "on_base_plus_slugging"),
         "wRC+": ("wRC+", "wRC_plus", "wrc_plus", "wrcplus"),
     }
-    canonical = {_canonical_key(key): value for key, value in raw.items()}
-    result: dict[str, float | None] = {}
-    for metric, names in aliases.items():
-        value = None
-        for name in names:
-            key = _canonical_key(name)
-            if key in canonical:
-                value = _safe_float(canonical[key])
-                if value is not None:
-                    break
-        result[metric] = value
+    result = {key: metric(raw, names, _safe_float) for key, names in aliases.items()}
     if result["OPS"] is None and result["OBP"] is not None and result["SLG"] is not None:
         result["OPS"] = float(result["OBP"] + result["SLG"])
     return result
@@ -129,86 +109,6 @@ async def _available_player_seasons(player_id: int) -> list[int]:
     return sorted(years, reverse=True)
 
 
-async def _current_roster_search(query: str) -> list[dict[str, Any]]:
-    from config.settings import SETTINGS
-    from services.base_http import async_get_json
-
-    season = date.today().year
-    rows = _ROSTER_CACHE.get(season)
-    if rows is None:
-        payload = await async_get_json(
-            f"{SETTINGS.mlb_api_base.rstrip('/')}/v1/sports/1/players",
-            params={"season": season, "gameType": "R"},
-        )
-        parsed: list[dict[str, Any]] = []
-        for person in payload.get("people", []) or []:
-            try:
-                player_id = int(person.get("id", 0) or 0)
-            except (TypeError, ValueError):
-                continue
-            if not player_id:
-                continue
-            position = person.get("primaryPosition", {}) or {}
-            parsed.append(
-                {
-                    "id": player_id,
-                    "name": str(person.get("fullName", "")),
-                    "first_name": str(person.get("firstName", "")),
-                    "last_name": str(person.get("lastName", "")),
-                    "position": str(position.get("abbreviation", "")),
-                    "team": "",
-                }
-            )
-        rows = parsed
-        _ROSTER_CACHE[season] = rows
-
-    needle = _normalize_search_text(query)
-    compact = needle.replace(" ", "")
-    matches: list[dict[str, Any]] = []
-    for row in rows:
-        values = (
-            row.get("name", ""),
-            row.get("first_name", ""),
-            row.get("last_name", ""),
-        )
-        normalized = [_normalize_search_text(value) for value in values]
-        if any(needle and needle in value for value in normalized) or any(
-            compact and compact in value.replace(" ", "") for value in normalized
-        ):
-            matches.append(row)
-    return matches
-
-
-def _search_score(name: str, query: str) -> tuple[int, int, str]:
-    normalized_name = _normalize_search_text(name)
-    normalized_query = _normalize_search_text(query)
-    tokens = normalized_name.split()
-    if normalized_name == normalized_query:
-        bucket = 0
-    elif normalized_query in tokens:
-        bucket = 1
-    elif any(token.startswith(normalized_query) for token in tokens):
-        bucket = 2
-    elif normalized_query in normalized_name:
-        bucket = 3
-    else:
-        bucket = 4
-    return bucket, len(normalized_name), normalized_name
-
-
-def _dedupe_and_rank(rows: list[dict[str, Any]], query: str, limit: int = 10) -> list[dict[str, Any]]:
-    unique: dict[int, dict[str, Any]] = {}
-    for row in rows:
-        try:
-            player_id = int(row.get("id", 0) or 0)
-        except (TypeError, ValueError):
-            continue
-        if player_id and player_id not in unique:
-            unique[player_id] = row
-    ranked = sorted(unique.values(), key=lambda row: _search_score(str(row.get("name", "")), query))
-    return ranked[:limit]
-
-
 def _fetch_fangraphs_split(
     service: Any,
     player_id: int,
@@ -224,10 +124,14 @@ def _fetch_fangraphs_split(
 
     params = service._api_params(int(season), int(season), bool(pitcher))
     params["month"] = str(month)
-    payload = service._request_json(FG_LEADERS_URL, params)
-    rows = payload.get("data", [])
-    frame = pd.DataFrame(rows if isinstance(rows, list) else [])
-    row = service._find_player_row(frame, int(player_id), full_name)
+    def fetch():
+        payload = service._request_json(FG_LEADERS_URL, params)
+        if not isinstance(payload, dict) or not isinstance(payload.get("data"), list):
+            raise ValueError("Invalid FanGraphs split response")
+        return pd.DataFrame(payload["data"])
+
+    frame = request(service, "FanGraphs", request_key(FG_LEADERS_URL, params), 300, fetch, limit=16)
+    row = service._find_player_row(scoped(frame, season, pitcher), int(player_id), full_name)
     if row is None:
         return {}, f"{FG_LEADERS_URL}?{urlencode(params)}"
     raw = row_to_dict(row)
@@ -276,6 +180,7 @@ def _fetch_mlb_split(
     raise RuntimeError(f"MLB platoon split request failed: {last_error}")
 
 
+@sourced("FanGraphs", "MLB")
 def get_platoon_splits(
     service: Any,
     player_id: int,
@@ -356,7 +261,7 @@ def get_platoon_splits(
     result["_sources"] = sources
     if errors:
         result["_errors"] = errors
-    if has_left or has_right:
+    if not errors and (has_left or has_right):
         service.db.set_player_stats(int(player_id), PLATOON_CACHE_SOURCE, int(season), role, result)
     return result
 
@@ -377,37 +282,16 @@ def install_player_enhancements() -> None:
 
     from controllers.app_controller import AppController
     from services.player_service import PlayerService
-    from ui.compare_view import CompareView
-    from ui.main_window import MainWindow
     from ui.player_view import PlayerView
 
     if getattr(PlayerService, "_player_enhancements_installed", False):
         return
 
-    original_search = PlayerService.search
     original_get_bundle = PlayerService.get_bundle
-    original_main_init = MainWindow.__init__
-    original_compare_init = CompareView.__init__
     original_player_init = PlayerView.__init__
     original_show_batter = PlayerView._show_batter
     original_show_pitcher = PlayerView._show_pitcher
     original_controller_init = AppController.__init__
-    original_load_trend = AppController.load_player_trend
-    original_load_pitcher_period = AppController.load_pitcher_statcast_period
-
-    async def search_with_contains_fallback(self: PlayerService, query: str) -> list[dict[str, Any]]:
-        rows = await original_search(self, query)
-        normalized = _normalize_search_text(query)
-        direct_has_match = any(
-            normalized and normalized in _normalize_search_text(row.get("name", ""))
-            for row in rows
-        )
-        if not direct_has_match:
-            try:
-                rows = list(rows) + await _current_roster_search(query)
-            except Exception as exc:
-                LOGGER.info("MLB 전체 선수 검색 폴백 실패 query=%r: %s", query, exc)
-        return _dedupe_and_rank(list(rows), query)
 
     async def get_bundle_with_platoon(
         self: PlayerService, player_id: int, season: int
@@ -440,39 +324,6 @@ def install_player_enhancements() -> None:
             LOGGER.exception("Platoon split failed player=%s season=%s", player_id, season)
             bundle.errors.append(f"Platoon: {exc}")
         return bundle
-
-    def main_search_enter_contains(self: MainWindow) -> None:
-        text = _normalize_search_text(self.search.text())
-        candidates: list[tuple[tuple[int, int, str], int]] = []
-        for label, player_id in self._search_map.items():
-            name = label.split(" — ", 1)[0]
-            normalized_name = _normalize_search_text(name)
-            if text and text in normalized_name:
-                candidates.append((_search_score(name, text), player_id))
-        if candidates:
-            candidates.sort(key=lambda item: item[0])
-            self.search_player_selected.emit(candidates[0][1])
-
-    def init_main_with_contains(self: MainWindow) -> None:
-        original_main_init(self)
-        self.completer.setFilterMode(Qt.MatchFlag.MatchContains)
-
-    def compare_search_enter_contains(self: CompareView, slot: int) -> None:
-        text = _normalize_search_text(self.current_query(slot))
-        candidates: list[tuple[tuple[int, int, str], int]] = []
-        for label, player_id in self._search_maps.get(slot, {}).items():
-            name = label.split(" — ", 1)[0]
-            normalized_name = _normalize_search_text(name)
-            if text and text in normalized_name:
-                candidates.append((_search_score(name, text), player_id))
-        if candidates:
-            candidates.sort(key=lambda item: item[0])
-            self.player_selected.emit(slot, candidates[0][1])
-
-    def init_compare_with_contains(self: CompareView) -> None:
-        original_compare_init(self)
-        for completer in self._completers.values():
-            completer.setFilterMode(Qt.MatchFlag.MatchContains)
 
     def handle_player_season_change(self: PlayerView) -> None:
         if self.player_season_combo.signalsBlocked():
@@ -585,6 +436,15 @@ def install_player_enhancements() -> None:
         self._player_seasons: dict[int, list[int]] = {}
         self.window.player_view._season_change_callback = self._select_player_season
 
+        def preview(payload):
+            generation, versions, pid, target, pitcher, bundle, states = payload
+            if (self._player_busy and generation == self._player_generation and versions == snapshot()
+                    and self.selected_player_id == pid == bundle.profile.id
+                    and self._player_request_key[1] in (None, target) and pitcher == bundle.profile.is_pitcher):
+                self.window.player_view.show_preview(target, bundle, states)
+
+        self.window.player_view.progress.connect(preview, Qt.ConnectionType.QueuedConnection)
+
     def select_player_season(self: AppController, season: int) -> None:
         if self.selected_player_id is None:
             return
@@ -597,12 +457,14 @@ def install_player_enhancements() -> None:
         self.load_player(self.selected_player_id, year)
 
     def load_player_with_season(
-        self: AppController, player_id: int, season: int | None = None
+        self: AppController, player_id: int, season: int | None = None, *, navigate: bool = True
     ) -> None:
         same_player = self.selected_player_id == player_id
         requested_season = int(season) if season is not None else (self.selected_player_season if same_player else None)
         request_key = (player_id, requested_season)
         if self._player_busy and getattr(self, '_player_request_key', None) == request_key:
+            if navigate:
+                self.window.tabs.setCurrentWidget(self.window.player_view)
             return
         self._player_request_key = request_key
         self._player_generation = getattr(self, '_player_generation', 0) + 1
@@ -611,7 +473,14 @@ def install_player_enhancements() -> None:
             self.selected_player_season = None
         self.selected_player_id = player_id
         self._player_busy = True
-        self.window.show_player_loading(player_id)
+        if navigate:
+            self.window.show_player_loading(player_id)
+        versions = snapshot()
+        progress = self.window.player_view.progress
+
+        def report(target, bundle, states):
+            if navigate:
+                progress.emit((generation, versions, player_id, target, bundle.profile.is_pitcher, bundle, states))
 
         async def task() -> tuple[Any, list[int], int]:
             seasons = self._player_seasons.get(player_id)
@@ -621,7 +490,9 @@ def install_player_enhancements() -> None:
                 target = requested_season
             else:
                 target = _choose_default_season(seasons)
-            bundle = await self.players.get_bundle(player_id, target)
+            from services.player_service import observe_bundle
+            with observe_bundle(report):
+                bundle = await self.players.get_bundle(player_id, target)
             return bundle, seasons, target
 
         def success(payload: tuple[Any, list[int], int]) -> None:
@@ -629,11 +500,14 @@ def install_player_enhancements() -> None:
                 return
             self._player_busy = False
             bundle, seasons, target = payload
-            if self.selected_player_id != player_id:
+            if (versions != snapshot() or self.selected_player_id != player_id or bundle.profile.id != player_id
+                    or requested_season not in (None, target)):
+                self.window.player_view.end_preview()
                 return
             self._player_seasons[player_id] = seasons
             self.selected_player_season = target
-            self.season = target
+            if navigate and self.window.tabs.currentWidget() is self.window.player_view:
+                self.season = target
             self.window.player_view.set_available_seasons(seasons, target)
             self.window.show_player(bundle)
             self.load_player_portrait(player_id)
@@ -652,35 +526,16 @@ def install_player_enhancements() -> None:
             if generation != self._player_generation:
                 return
             self._player_busy = False
-            self._default_error(message)
+            self.window.player_view.end_preview()
+            if navigate:
+                self._default_error(message)
+            else:
+                LOGGER.warning("Background player refresh failed: %s", message)
 
         self._run(task, success, on_error=failure)
 
-    def load_trend_for_selected_season(self: AppController, period: str) -> None:
-        original = self.season
-        if self.selected_player_season is not None:
-            self.season = self.selected_player_season
-        try:
-            original_load_trend(self, period)
-        finally:
-            self.season = original
-
-    def load_pitcher_period_for_selected_season(self: AppController, period: str) -> None:
-        original = self.season
-        if self.selected_player_season is not None:
-            self.season = self.selected_player_season
-        try:
-            original_load_pitcher_period(self, period)
-        finally:
-            self.season = original
-
-    PlayerService.search = search_with_contains_fallback  # type: ignore[method-assign]
     PlayerService.get_bundle = get_bundle_with_platoon  # type: ignore[method-assign]
 
-    MainWindow.__init__ = init_main_with_contains  # type: ignore[method-assign]
-    MainWindow._on_search_enter = main_search_enter_contains  # type: ignore[method-assign]
-    CompareView.__init__ = init_compare_with_contains  # type: ignore[method-assign]
-    CompareView._on_search_enter = compare_search_enter_contains  # type: ignore[method-assign]
 
     PlayerView.__init__ = init_player_with_season_and_platoon  # type: ignore[method-assign]
     PlayerView._handle_player_season_change = handle_player_season_change  # type: ignore[attr-defined]
@@ -692,7 +547,5 @@ def install_player_enhancements() -> None:
     AppController.__init__ = controller_init_with_season  # type: ignore[method-assign]
     AppController._select_player_season = select_player_season  # type: ignore[attr-defined]
     AppController.load_player = load_player_with_season  # type: ignore[method-assign]
-    AppController.load_player_trend = load_trend_for_selected_season  # type: ignore[method-assign]
-    AppController.load_pitcher_statcast_period = load_pitcher_period_for_selected_season  # type: ignore[method-assign]
 
     PlayerService._player_enhancements_installed = True  # type: ignore[attr-defined]
