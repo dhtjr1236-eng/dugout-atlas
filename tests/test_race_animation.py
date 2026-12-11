@@ -59,13 +59,34 @@ def test_failed_export_preserves_file(tmp_path):
     assert output.read_bytes()==b'original'
 
 
-def test_ui_worker_keeps_events_responsive(view,tmp_path):
+def test_ui_worker_keeps_events_responsive(view,tmp_path,monkeypatch):
     from PyQt6.QtCore import QTimer
     w,app=view; w._ops_loaded(result()); w.manual_axis.setChecked(True)
     frozen=w.animation_snapshot()
     assert frozen.limits==pytest.approx((.7,1.2))
     output=tmp_path/'ui.gif'
-    ticks=[]; timer=QTimer(); timer.timeout.connect(lambda:ticks.append(1)); timer.start(10)
+    # Synchronize with real encoder progress so even a fast export must
+    # service the UI timer while the worker is still active.
+    encoding = threading.Event()
+    responsive = threading.Event()
+    ticks = []
+    def checked_export(snapshot, options, path, cancel, progress):
+        def on_progress(message):
+            progress(message)
+            if not encoding.is_set():
+                encoding.set()
+                if not responsive.wait(timeout=10):
+                    raise TimeoutError("UI did not process timer events during export")
+        return export_animation(snapshot, options, path, cancel, on_progress)
+
+    def tick():
+        if encoding.is_set():
+            ticks.append(1)
+            if len(ticks) >= 4:
+                responsive.set()
+
+    monkeypatch.setattr('ui.season_race_view.export_animation', checked_export)
+    timer=QTimer(); timer.timeout.connect(tick); timer.start(10)
     assert w.start_animation_export(output,AnimationOptions(seconds=6,fps=5,width=640))
     deadline=time.monotonic()+30
     while w._workers and time.monotonic()<deadline:
