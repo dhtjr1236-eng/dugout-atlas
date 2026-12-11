@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any, Iterator
 
 from config.settings import DB_PATH, SCHEMA_PATH
+from services.provider_cache import guarded_write
 
 LOGGER = logging.getLogger(__name__)
 
@@ -82,7 +83,8 @@ class SQLiteManager:
         if not row or not self._is_fresh(row["updated_at"], ttl_days):
             return None
         try:
-            return json.loads(row["data_json"])
+            data = json.loads(row["data_json"])
+            return data if isinstance(data, dict) else None
         except json.JSONDecodeError:
             LOGGER.warning("Invalid cached JSON for player %s/%s", player_id, source)
             return None
@@ -95,6 +97,7 @@ class SQLiteManager:
             )
             return int(cursor.rowcount or 0)
 
+    @guarded_write
     def set_player_stats(
         self,
         player_id: int,
@@ -116,54 +119,60 @@ class SQLiteManager:
                 (player_id, source, season, role, payload, self._now()),
             )
 
-    def set_pitch_stats(
-        self,
-        player_id: int,
-        season: int,
-        rows: list[dict[str, Any]],
-    ) -> None:
-        with self.connection() as connection:
-            for row in rows:
-                pitch_type = str(row.get("pitch_type") or "Unknown")
-                connection.execute(
-                    """
-                    INSERT INTO pitch_stats(player_id, season, pitch_type, data_json, updated_at)
-                    VALUES(?,?,?,?,?)
-                    ON CONFLICT(player_id, season, pitch_type) DO UPDATE SET
-                        data_json=excluded.data_json,
-                        updated_at=excluded.updated_at
-                    """,
-                    (
-                        player_id,
-                        season,
-                        pitch_type,
-                        json.dumps(row, ensure_ascii=False, default=str),
-                        self._now(),
-                    ),
-                )
-
-    def get_pitch_stats(
-        self, player_id: int, season: int, ttl_days: float
-    ) -> list[dict[str, Any]] | None:
-        with self.connection() as connection:
-            rows = connection.execute(
-                """
-                SELECT data_json, updated_at FROM pitch_stats
-                WHERE player_id=? AND season=? ORDER BY pitch_type
-                """,
-                (player_id, season),
-            ).fetchall()
-        if not rows or any(
-            not self._is_fresh(row["updated_at"], ttl_days) for row in rows
-        ):
-            return None
-        result: list[dict[str, Any]] = []
+    @staticmethod
+    def _valid_snapshot(rows):
+        if not isinstance(rows, list):
+            return False
+        codes = set()
         for row in rows:
-            try:
-                result.append(json.loads(row["data_json"]))
-            except json.JSONDecodeError:
-                return None
-        return result
+            if not isinstance(row, dict) or not isinstance(row.get("pitch_type"), str):
+                return False
+            code = row.get("pitch_code", row["pitch_type"])
+            if not isinstance(code, str) or not code.strip() or code in codes:
+                return False
+            codes.add(code)
+        return True
+
+    @guarded_write
+    def set_pitch_stats(self, player_id: int, season: int, rows: list[dict[str, Any]],
+                        *, game_type="R", version=2, complete=True) -> None:
+        if not complete:
+            return
+        if not self._valid_snapshot(rows):
+            raise ValueError("Invalid or duplicate pitch rows")
+        payload = json.dumps(rows, ensure_ascii=False, allow_nan=False)
+        with self.connection() as connection:
+            connection.execute(
+                """INSERT INTO pitch_snapshots(player_id,season,game_type,version,data_json,updated_at)
+                   VALUES(?,?,?,?,?,?)
+                   ON CONFLICT(player_id,season,game_type,version) DO UPDATE SET
+                   data_json=excluded.data_json, updated_at=excluded.updated_at""",
+                (player_id, season, game_type, version, payload, self._now()),
+            )
+
+    def get_pitch_stats(self, player_id: int, season: int, ttl_days: float,
+                        *, game_type="R", version=2) -> list[dict[str, Any]] | None:
+        with self.connection() as connection:
+            row = connection.execute(
+                """SELECT data_json, updated_at FROM pitch_snapshots
+                   WHERE player_id=? AND season=? AND game_type=? AND version=?""",
+                (player_id, season, game_type, version),
+            ).fetchone()
+        if not row or not self._is_fresh(row["updated_at"], ttl_days):
+            return None
+        try:
+            rows = json.loads(row["data_json"])
+        except (TypeError, ValueError):
+            return None
+        return rows if self._valid_snapshot(rows) else None
+
+    def player_birth_date(self, player_id: int) -> str | None:
+        with self.connection() as connection:
+            row = connection.execute("SELECT profile_json FROM players WHERE player_id=?", (player_id,)).fetchone()
+        try:
+            return json.loads(row[0]).get("birth_date") if row else None
+        except (ValueError, TypeError, AttributeError):
+            return None
 
     def upsert_player(self, player_id: int, profile: dict[str, Any]) -> None:
         with self.connection() as connection:
@@ -214,3 +223,4 @@ class SQLiteManager:
         with self.connection() as connection:
             connection.execute("DELETE FROM player_stats WHERE updated_at < ?", (cutoff,))
             connection.execute("DELETE FROM pitch_stats WHERE updated_at < ?", (cutoff,))
+            connection.execute("DELETE FROM pitch_snapshots WHERE updated_at < ?", (cutoff,))

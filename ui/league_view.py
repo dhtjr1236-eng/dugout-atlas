@@ -74,7 +74,7 @@ class LeagueView(QWidget):
                 row.get("games_back"), row.get("division"), row.get("division_rank"), row.get("wild_card_rank")
             ]
             for c, value in enumerate(values):
-                self.standings_table.setItem(r, c, QTableWidgetItem(tr(str(value or "—"))))
+                self.standings_table.setItem(r, c, QTableWidgetItem(tr(str(value if value is not None and value != "" else "—"))))
         self.standings_table.resizeColumnsToContents()
 
         wc = [row for row in rows if row.get("wild_card_rank")]
@@ -83,10 +83,10 @@ class LeagueView(QWidget):
         for r, row in enumerate(wc):
             values = [
                 row.get("team"), row.get("wins"), row.get("losses"), row.get("pct"),
-                row.get("games_back"), row.get("league"), row.get("wild_card_rank")
+                row.get("wild_card_games_back"), row.get("league"), row.get("wild_card_rank")
             ]
             for c, value in enumerate(values):
-                self.wildcard_table.setItem(r, c, QTableWidgetItem(tr(str(value or "—"))))
+                self.wildcard_table.setItem(r, c, QTableWidgetItem(tr(str(value if value is not None and value != "" else "—"))))
         self.wildcard_table.resizeColumnsToContents()
 
     def set_league_stats(self, rows: list[dict[str, Any]]) -> None:

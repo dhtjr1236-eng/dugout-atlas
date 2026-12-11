@@ -67,6 +67,12 @@ class SettingsDialog(QDialog):
         form.addRow(tr('Accent color / style'), self.accent)
         form.addRow(tr('Font size (%)'), self.font)
         form.addRow(tr('App language'), self.language)
+        self.portrait_source = QComboBox()
+        self.portrait_source.addItem(tr('Official MLB photos'), 'mlb')
+        self.portrait_source.addItem(tr('Saved photos only'), 'saved')
+        self.portrait_source.setCurrentIndex(self.portrait_source.findData(self.values['portrait_source']))
+        self.portrait_source.setToolTip(tr('Saved photos only uses existing images without downloading. Missing photos use an illustration.'))
+        form.addRow(tr('Player photo source'), self.portrait_source)
         form.addRow(self.notifications)
         form.addRow(self.reduce_motion)
         note = QLabel(tr('Interface labels and built-in explanations switch immediately. Player names, metric abbreviations and provider text are preserved.'))
@@ -138,10 +144,11 @@ class SettingsDialog(QDialog):
 
     def _update_busy(self):
         busy = bool(self.controller._threads)
-        for button in (self.choose, self.clear, self.export, self.reload, self.save_button):
+        for button in (self.choose, self.clear, self.export, self.reload):
             button.setEnabled(not busy)
+        self.save_button.setEnabled(not self._save_blocked())
         self.choose.setEnabled(not busy and not is_frozen())
-        if busy:
+        if self._save_blocked():
             self.status.setText(tr('Waiting for active requests to finish.'))
         elif self.status.text() == tr('Waiting for active requests to finish.'):
             self.status.clear()
@@ -197,10 +204,17 @@ class SettingsDialog(QDialog):
             pass
         super().reject()
 
+    def _save_blocked(self):
+        threads = self.controller._threads
+        if self.location.text() != str(RUNTIME_ROOT):
+            return bool(threads)
+        return bool(threads - self.controller._portrait_threads)
+
     def _save(self):
-        if self.controller._threads:
+        if self._save_blocked():
             return
         values = {
+            'portrait_source': self.portrait_source.currentData(),
             'reduce_motion': self.reduce_motion.isChecked(),
             'refresh_seconds': self.refresh.value(),
             'player_refresh_seconds': self.player_refresh.value(),

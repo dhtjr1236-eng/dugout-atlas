@@ -1,8 +1,8 @@
-# Dugout Atlas 1.92 Windows 설치 파일
+# Dugout Atlas Windows 로컬 설치 파일
 
 ## 사용 방법
 
-`DugoutAtlas-v1.92-Setup.exe`를 실행하고 설치 언어(한국어/영어), 설치 폴더,
+별도로 빌드한 `DugoutAtlas-v1.95-Setup.exe`를 실행하고 설치 언어(한국어/영어), 설치 폴더,
 바탕화면·시작 메뉴 바로가기를 선택합니다. 설치 완료 화면의 실행 항목을
 선택하면 Dugout Atlas가 한 번 실행됩니다. 별도 Python 설치는 필요 없습니다.
 통계 제공처에서 데이터를 가져올 때 인터넷 연결이 필요합니다.
@@ -40,18 +40,18 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools/build_setup.ps1 -Iscc 
 ```
 
 로컬 컴파일러가 `.build-tools/InnoSetup/ISCC.exe`에 있으면 `-Iscc`를 생략합니다.
-기존 `dist/DugoutAtlas`를 덮어쓸 때는 빌드 도구의 확인을 처리하거나 이전
+기존 `dist/v1.95/DugoutAtlas`를 덮어쓸 때는 빌드 도구의 확인을 처리하거나 이전
 빌드 출력을 별도 위치에 보관합니다. `-Clean`은 생성된 build/dist만 정리하므로
 이 폴더에 사용자 파일을 두지 않습니다. 캐시·DB 폴더 전체를 지우지 마세요.
 
 `release` 출력:
 
-- `DugoutAtlas-v1.92-Setup.exe`: 사용자용 설치 파일
-- `DugoutAtlas-v1.92-source.zip`: 해당 빌드의 앱 소스, 사용자 DB·캐시 제외
-- `SHA256SUMS.txt`: 설치 파일과 소스 ZIP의 SHA-256
+- `DugoutAtlas-v1.95-Setup.exe`: 사용자용 설치 파일
+- `DugoutAtlas-v1.95-source.zip`: 해당 빌드의 앱 소스, 사용자 DB·캐시 제외
+- `DugoutAtlas-v1.95-SHA256SUMS.txt`: 설치 파일과 소스 ZIP의 SHA-256
 - `BUILD-INFO.json`: 빌드 Python·플랫폼과 소스 파일별 해시
 
-앱 EXE와 런타임 폴더는 `dist/DugoutAtlas`에 만들어집니다.
+앱 EXE와 런타임 폴더는 `dist/v1.95/DugoutAtlas`에 만들어집니다.
 설치 없이 사용할 때는 EXE 하나가 아니라 이 폴더 전체가 필요합니다.
 의존성 라이선스와 빌드 환경의 패키지 목록은 `_internal/licenses`에 포함됩니다.
 PyQt6의 GPL v3 라이선스도 포함하므로 공개 배포 시 정확한 소스와 함께 제공하세요.

@@ -108,8 +108,9 @@ def test_player_summary_cards_bind_bundle_and_trend_uses_spline_chart():
 
     assert len(view.summary_cards) == 4
     assert [card.value_label.text() for card in view.summary_cards] == [
-        '0.875', '0.381', '93.4', '47.2%'
+        '0.875', '4.20', '93.4', '47.2%'
     ]
+    assert 'wOBA  0.381' in view.war_card.subtext_label.text()
     war_chart = view.chart_tabs.widget(3).findChild(ModernSplineChart)
     assert war_chart is not None
     assert len(war_chart.ax.lines[0].get_xdata()) > 4

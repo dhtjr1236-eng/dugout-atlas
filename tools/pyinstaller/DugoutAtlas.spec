@@ -8,7 +8,7 @@ import PyQt6
 root = Path(SPECPATH).resolve().parents[1]
 datas = [(str(root / name), str(Path(name).parent)) for name in (
     'config/translations.json', 'config/theme.qss', 'config/dark.qss',
-    'config/brand_logo.png', 'config/player_names_seed.json', 'database/schema.sql',
+    'config/brand_logo.png', 'config/player_names_seed.json', 'config/player_names_verified.json', 'database/schema.sql',
     'docs/WINDOWS_PACKAGING_GUIDE_KO.md',
     'tools/installer/LICENSE.windows-setup-shell', 'tools/installer/UPSTREAM.md',
 )]

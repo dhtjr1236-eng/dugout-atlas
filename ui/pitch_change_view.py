@@ -13,6 +13,7 @@ from services.statcast_service import StatcastService
 
 class PitchChangeView(QWidget):
     requested = pyqtSignal()
+    content_changed = pyqtSignal()
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
@@ -61,11 +62,11 @@ class PitchChangeView(QWidget):
         self.difference.setWordWrap(True)
         root.addWidget(self.difference)
         self.table = QTableWidget()
-        self.table.setMinimumHeight(190)
+        self.table.setMaximumHeight(270)
         root.addWidget(self.table)
         self.figure = Figure(figsize=(7, 5))
         self.canvas = FigureCanvasQTAgg(self.figure)
-        self.canvas.setMinimumHeight(420)
+        self.canvas.setFixedHeight(360)
         root.addWidget(self.canvas)
         self.samples = QTableWidget()
         self.samples.setMaximumHeight(220)
@@ -197,6 +198,19 @@ class PitchChangeView(QWidget):
         Presentation.fill(self.table,['Metric','Period','Median','IQR','Valid N','Missing','Excluded','Sample'],table_rows,{})
         Presentation.fill(self.samples,['Metric','Date','Median','Valid N','Missing','Excluded','Sample'],samples,{})
         self.figure.subplots_adjust(left=.14,right=.96,top=.94,bottom=.09,hspace=.4)
+        has_result = self.state in ('ready', 'partial') and r is not None
+        for widget in (self.difference, self.table, self.help, *(label.parentWidget() for label in self.cards.values())):
+            widget.setVisible(has_result)
+        self.counts.setVisible(bool(self.payload) and self.state not in ('loading', 'failed'))
+        self.samples.setVisible(has_result and bool(samples))
+        self.canvas.setVisible(has_result and any(
+            pt['median'] is not None for metric in r['metrics'].values() for pt in metric['points']))
+        self.pitch.setEnabled(has_result)
+        from ui.widgets.player_presentation import fit_table
+        fit_table(self.table, 270)
+        fit_table(self.samples, 220)
+        self.updateGeometry()
+        self.content_changed.emit()
         self.canvas.draw_idle()
 
 # Dugout Atlas

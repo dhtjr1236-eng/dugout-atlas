@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from services.player_name_localization import localized_player_name, localized_player_team
 from config.i18n import tr, tr_list
 
 import html
@@ -15,9 +16,9 @@ from PyQt6.QtWidgets import (
     QGroupBox,
     QHBoxLayout,
     QLabel,
+    QLayout,
     QScrollArea,
     QSizePolicy,
-    QTabWidget,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
@@ -32,13 +33,16 @@ from charts.batter_charts import (
 from charts.pitcher_charts import pitch_usage, run_value, velocity_history, whiff_by_pitch
 from charts.smooth_spline_chart import ModernSplineChart
 from models.player import PlayerBundle
+from services.stat_rules import pitcher_rate
 from ui.components import StatCard, HudPanel
 from ui.components.profile_portrait import ProfilePortrait
 from ui.widgets.metric_grid import MetricGrid, format_value
 from ui.pitch_analysis_view import PitchAnalysisView
+from ui.widgets.player_presentation import ActivePageTabs, WarCard, fit_table
 
 
 class PlayerView(QWidget):
+    progress = pyqtSignal(object)
     pitch_analysis_requested = pyqtSignal()
     trend_period_changed = pyqtSignal(str)
     trend_season_changed = pyqtSignal(int)
@@ -58,16 +62,25 @@ class PlayerView(QWidget):
     def __init__(self) -> None:
         super().__init__()
         self._bundle: PlayerBundle | None = None
+        self._war_pending = False
         self._trend_rows: list[dict[str, Any]] = []
         self._pitcher_period_payload: dict[str, Any] = {}
 
+        self.setObjectName("playerPage")
+        self.setStyleSheet("QWidget#playerPage QGroupBox QLabel { background: transparent; }")
         root = QVBoxLayout(self)
+        self.preview = QLabel()
+        self.preview.setWordWrap(True)
+        self.preview.setMargin(20)
+        self.preview.hide()
+        root.addWidget(self.preview)
         scroll = QScrollArea()
         self.scroll = scroll
         scroll.viewport().installEventFilter(self)
         scroll.setWidgetResizable(True)
         self.content = QWidget()
         self.layout = QVBoxLayout(self.content)
+        self.layout.setSizeConstraint(QLayout.SizeConstraint.SetMinimumSize)
 
         self.name_label = QLabel(tr("Select a player"))
         self.name_label.setObjectName("title")
@@ -102,9 +115,10 @@ class PlayerView(QWidget):
         self.summary_container.setLayout(self.summary_grid)
         self.summary_grid.setContentsMargins(0, 0, 0, 0)
         self.summary_grid.setSpacing(12)
+        self.war_card = WarCard()
         self.summary_cards = [
             StatCard(tr("OPS"), "—", "", ""),
-            StatCard(tr("wOBA / fWAR"), "—", "", ""),
+            self.war_card,
             StatCard(tr("Exit Velocity"), "—", "", ""),
             StatCard(tr("Hard Hit %"), "—", "", ""),
         ]
@@ -146,7 +160,7 @@ class PlayerView(QWidget):
 
         self.pitch_box = QGroupBox(tr("Pitch Arsenal"))
         pitch_layout = QVBoxLayout(self.pitch_box)
-        self.pitch_table = QTableWidget(0, 7)
+        self.pitch_table = QTableWidget(0, 10)
         self.pitch_table.setHorizontalHeaderLabels(
             tr_list([
                 "Pitch",
@@ -155,7 +169,7 @@ class PlayerView(QWidget):
                 "Max Velo",
                 "Spin",
                 "Run Value",
-                "Whiff %",
+                "Whiff %", "Pitches", "Swings", "Velocity N",
             ])
         )
         self.pitch_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
@@ -186,8 +200,7 @@ class PlayerView(QWidget):
         trend_layout.addStretch()
         self.layout.addWidget(self.trend_controls)
 
-        self.chart_tabs = QTabWidget()
-        self.chart_tabs.setMinimumHeight(430)
+        self.chart_tabs = ActivePageTabs()
         self.analysis_panel = HudPanel()
         analysis_panel_layout = QVBoxLayout(self.analysis_panel)
         analysis_panel_layout.setContentsMargins(22, 22, 22, 22)
@@ -200,8 +213,9 @@ class PlayerView(QWidget):
         analysis_panel_layout.addWidget(self.pitcher_statcast_controls)
         analysis_panel_layout.addWidget(self.chart_tabs)
         self.layout.insertWidget(1, self.analysis_panel)
+        self.analysis_panel.hide()
 
-        self.pitch_analysis_box = QGroupBox(tr("Pitch analysis · 1.81 beta3"))
+        self.pitch_analysis_box = QGroupBox(tr("Pitch analysis"))
         analysis_layout = QVBoxLayout(self.pitch_analysis_box)
         self.pitch_analysis = PitchAnalysisView()
         self.pitch_analysis.requested.connect(self.pitch_analysis_requested.emit)
@@ -261,6 +275,9 @@ class PlayerView(QWidget):
         required = max(250, max(card.value_label.fontMetrics().horizontalAdvance('000.0') +
                                card.unit_label.fontMetrics().horizontalAdvance('mph') + 60
                                for card in self.summary_cards))
+        for canvas in self.chart_tabs.findChildren(QWidget, 'playerOverviewChart'):
+            canvas.setFixedHeight(self._chart_height(available))
+        self.chart_tabs.fit_page()
         stacked = available < required * 2 + 540
         if stacked != self._hero_stacked:
             self._hero_stacked = stacked
@@ -275,13 +292,55 @@ class PlayerView(QWidget):
                 self.summary_grid.setColumnStretch(column, 1 if column < columns else 0)
 
     def set_loading(self, player_id: int) -> None:
+        self._war_pending = True
+        self.war_card.loading()
         self.portrait.clear_photo()
         self.name_label.setText(tr(f"Loading player {player_id}…"))
         self.profile_label.setText(
             tr("Collecting MLB, FanGraphs, Baseball Reference and Statcast data.")
         )
 
+    def show_preview(self, season, bundle, states):
+        """Show only the new request's data while providers are still loading."""
+        self._war_pending = True
+        self.war_card.loading()
+        p = bundle.profile
+        fields = (("ERA", "era"), ("WHIP", "whip"), ("SO", "strikeOuts")) if p.is_pitcher else (
+            ("AVG", "avg"), ("OBP", "obp"), ("SLG", "slg"), ("OPS", "ops"), ("HR", "homeRuns"))
+        basic = " · ".join(f"{label} {format_value(bundle.basic.get(key))}" for label, key in fields)
+        descriptions = {"loading": tr("Loading…"), "failed": tr("Failed"), "ok": "✓",
+                        "partial": tr("Partial"), "empty": tr("No data")}
+        labels = {"MLB": "MLB", "fangraphs": "FanGraphs", "bref": "Baseball-Reference",
+                  "statcast": "Statcast", "history": tr("fWAR"), "pitch_table": tr("Pitch Arsenal"),
+                  "velocity_history": tr("Velocity"), "defense": tr("Defense")}
+        status = " · ".join(f"{labels.get(k, k)} {descriptions[v]}" for k, v in states.items())
+        stats = " · ".join(f"{key} {format_value(data[key])}" for data, key in (
+            (bundle.fangraphs, "fWAR"), (bundle.bref, "bWAR"), (bundle.statcast, "xBA"),
+            (bundle.defense, "OAA")) if data.get(key) is not None)
+        display_name = localized_player_name(p.id, p.full_name)
+        team = localized_player_team(p.full_name, p.team, season)
+        title = html.escape(f"{display_name} · {season} · {team} · {p.position}")
+        self.preview.setText(f"<h2>{title}</h2><p>{html.escape(basic)}</p><p>{html.escape(stats)}</p>"
+                             f"<p>{html.escape(status)}</p>")
+        self.scroll.hide()
+        self.preview.show()
+
+    def end_preview(self):
+        self.preview.hide()
+        self.scroll.show()
+
+    def _set_player_heading(self, profile) -> None:
+        self.name_label.setText(localized_player_name(profile.id, profile.full_name))
+        team = localized_player_team(profile.full_name, profile.team)
+        hand = f"Bats: {profile.bats or '—'}  |  Throws: {profile.throws or '—'}"
+        self.profile_label.setText(tr(f"{team or '—'}  |  {profile.position or '—'}  |  Age {profile.age or '—'}  |  {hand}"))
+
+    def refresh_presentation(self) -> None:
+        if self._bundle is not None and not self._war_pending:
+            self._set_player_heading(self._bundle.profile)
+
     def set_bundle(self, bundle: PlayerBundle) -> None:
+        self.end_preview()
         previous_id = self._bundle.profile.id if self._bundle is not None else None
         keep_period = previous_id == bundle.profile.id
         selected_period = self.current_trend_period if keep_period else "yearly"
@@ -292,16 +351,13 @@ class PlayerView(QWidget):
         existing_pitcher_payload = dict(self._pitcher_period_payload) if keep_period else {}
 
         self._bundle = bundle
+        self._war_pending = False
+        self.analysis_panel.show()
         profile = bundle.profile
         self.portrait.set_profile(profile)
         self.pitch_analysis.reset()
         self.pitch_analysis_box.setVisible(profile.is_pitcher)
-        self.name_label.setText(tr(profile.full_name))
-        hand = f"Bats: {profile.bats or '—'}  |  Throws: {profile.throws or '—'}"
-        self.profile_label.setText(
-            tr(f"{profile.team or '—'}  |  {profile.position or '—'}  |  "
-            f"Age {profile.age or '—'}  |  {hand}")
-        )
+        self._set_player_heading(profile)
 
         if profile.is_pitcher:
             self.trend_controls.hide()
@@ -537,6 +593,7 @@ class PlayerView(QWidget):
             if math.isfinite(number):
                 rows.append((str(row.get("Period") or len(rows) + 1), number))
 
+        chart.setProperty("hasSeries", bool(rows))
         chart.plot_trend(range(len(rows)), [value for _, value in rows], label=metric)
         chart.ax.set_title(tr(f"{metric} Trend"))
         chart.ax.set_ylabel(tr(metric))
@@ -557,7 +614,7 @@ class PlayerView(QWidget):
             era = basic.get("era") if basic.get("era") is not None else fg.get("ERA")
             values = (
                 (tr("ERA"), era, "", ""),
-                (tr("fWAR"), fg.get("fWAR"), "", tr(f"bWAR {format_value(bundle.bref.get('bWAR'))}")),
+                None,
                 (tr("Avg EV Allowed"), sc.get("Average Exit Velocity Allowed"), tr("mph"), ""),
                 (tr("Whiff %"), sc.get("Whiff %"), "", ""),
             )
@@ -566,13 +623,18 @@ class PlayerView(QWidget):
             ops = basic.get("ops") if basic.get("ops") is not None else fg.get("OPS")
             values = (
                 (tr("OPS"), ops, "", ""),
-                (tr("wOBA / fWAR"), fg.get("wOBA"), "", tr(f"fWAR {format_value(fg.get('fWAR'))}")),
+                None,
                 (tr("Exit Velocity"), sc.get("Average Exit Velocity"), tr("mph"), ""),
                 (tr("Hard Hit %"), sc.get("Hard Hit %"), "", ""),
             )
             percent_indexes = {3}
 
-        for index, (title, value, unit, subtext) in enumerate(values):
+        if not self._war_pending:
+            self.war_card.bind(bundle)
+        for index, item in enumerate(values):
+            if item is None:
+                continue
+            title, value, unit, subtext = item
             display_value = format_value(value, percent=index in percent_indexes)
             display_unit = unit if value is not None else ""
             if index == 2 and value is not None:
@@ -611,11 +673,9 @@ class PlayerView(QWidget):
         self.defense_box.hide()
         self.pitch_box.show()
         self._update_summary_cards(bundle)
-        batters_faced = self._number(basic.get("battersFaced"))
-        strikeouts = self._number(basic.get("strikeOuts"))
-        walks = self._number(basic.get("baseOnBalls"))
-        k_pct = (strikeouts / batters_faced * 100) if batters_faced else fg.get("K%")
-        bb_pct = (walks / batters_faced * 100) if batters_faced else fg.get("BB%")
+        k_pct, k_source = pitcher_rate(bundle, "K%")
+        bb_pct, bb_source = pitcher_rate(bundle, "BB%")
+        self.basic_grid.setToolTip(f"K% · {k_source or '—'}\nBB% · {bb_source or '—'}")
         self.basic_grid.set_metrics(
             [
                 ("ERA", basic.get("era", fg.get("ERA")), False),
@@ -663,7 +723,7 @@ class PlayerView(QWidget):
             "Max Velocity",
             "Spin Rate",
             "Run Value",
-            "Whiff %",
+            "Whiff %", "Pitches", "Swings", "Velocity N",
         ]
         for row_index, row in enumerate(rows):
             for col, key in enumerate(keys):
@@ -680,24 +740,47 @@ class PlayerView(QWidget):
                     text = str(value)
                 self.pitch_table.setItem(row_index, col, QTableWidgetItem(tr(text)))
         self.pitch_table.resizeColumnsToContents()
+        fit_table(self.pitch_table, 290)
 
     def _set_charts(self, charts: list[tuple[str, Figure | QWidget]]) -> None:
+        from matplotlib import pyplot as plt
+        selected = self.chart_tabs.currentIndex()
         while self.chart_tabs.count():
             widget = self.chart_tabs.widget(0)
             self.chart_tabs.removeTab(0)
             widget.deleteLater()
         for title, figure in charts:
             holder = QWidget()
-            holder.setMinimumHeight(390)
             layout = QVBoxLayout(holder)
+            layout.setContentsMargins(4, 4, 4, 4)
             if isinstance(figure, Figure):
-                canvas = FigureCanvasQTAgg(figure)
-                canvas.setMinimumHeight(360)
-                layout.addWidget(canvas)
+                # These chart builders create pyplot figures. The tab takes ownership;
+                # do not retain unused managers or render plot chrome for a missing series.
+                has_data = any(axis.has_data() for axis in figure.axes)
+                plt.close(figure)
+                canvas = FigureCanvasQTAgg(figure) if has_data else None
             else:
-                figure.setMinimumHeight(360)
-                layout.addWidget(figure)
+                canvas = figure if figure.property("hasSeries") is not False else None
+                if canvas is None:
+                    figure.deleteLater()
+            if canvas is None:
+                empty = QLabel(tr("No data"))
+                empty.setObjectName("subtitle")
+                empty.setMargin(8)
+                layout.addWidget(empty)
+            else:
+                canvas.setObjectName("playerOverviewChart")
+                canvas.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+                canvas.setFixedHeight(self._chart_height(self.scroll.viewport().width()))
+                layout.addWidget(canvas)
             self.chart_tabs.addTab(holder, tr(title))
+        if 0 <= selected < self.chart_tabs.count():
+            self.chart_tabs.setCurrentIndex(selected)
+        self.chart_tabs.fit_page()
+
+    @staticmethod
+    def _chart_height(width):
+        return min(320, max(240, int(width * .33)))
 
     def _show_sources(self, bundle: PlayerBundle) -> None:
         entries: list[dict[str, Any]] = []
@@ -751,12 +834,6 @@ class PlayerView(QWidget):
         else:
             self.source_label.setText(tr("<br>".join(rows)))
 
-    @staticmethod
-    def _number(value: Any) -> float:
-        try:
-            return float(value)
-        except (TypeError, ValueError):
-            return 0.0
 
 # Dugout Atlas
 # Copyright (c) 2026 dhtjr1236-eng

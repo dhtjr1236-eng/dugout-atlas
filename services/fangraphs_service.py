@@ -16,15 +16,17 @@ import requests
 
 from config.settings import SETTINGS
 from database.sqlite_manager import SQLiteManager
-from services.base_http import HttpError
+from services.base_http import HttpError, _retry_after
+from services import provider_cache
 from services.dataframe_utils import first_existing, row_to_dict
 from services.freshness import source_ttl_days
+from services.stat_rules import FG_IDS, MLB_IDS, WRC_PLUS, metric, player_rows, points, scoped, season_row
 
 LOGGER = logging.getLogger(__name__)
 FG_LEADERS_URL = "https://www.fangraphs.com/api/leaders/major-league/data"
 FG_GAME_LOG_URL = "https://www.fangraphs.com/api/players/game-log"
 FG_USER_AGENT = "okhttp/4.12.0"
-FG_CACHE_SOURCE = "fangraphs_v6"
+FG_CACHE_SOURCE = "fangraphs_v7"
 CURRENT_FG_TTL_MINUTES = 5
 DAILY_TREND_GAME_LIMIT = 14
 
@@ -40,7 +42,16 @@ class FanGraphsService:
 
     def __init__(self, db: SQLiteManager) -> None:
         self.db = db
-        self._fg_id_cache: dict[int, int] = {}
+        self._id_epoch = provider_cache.stamp("FanGraphs")
+        self._ids: dict[int, int] = {}
+
+    @property
+    def _fg_id_cache(self):
+        epoch = provider_cache.stamp("FanGraphs")
+        if self._id_epoch != epoch:
+            self._ids = {}
+            self._id_epoch = epoch
+        return self._ids
 
     @staticmethod
     def _pybaseball() -> Any:
@@ -59,21 +70,7 @@ class FanGraphsService:
 
     @staticmethod
     def _pct(value: Any) -> Any:
-        """Normalize FanGraphs rate values to percentage points for the UI."""
-        if value is None:
-            return None
-        if isinstance(value, str):
-            stripped = value.strip()
-            if stripped.endswith("%"):
-                try:
-                    return float(stripped[:-1])
-                except ValueError:
-                    return value
-        try:
-            number = float(value)
-        except (TypeError, ValueError):
-            return value
-        return number * 100.0 if abs(number) <= 1.5 else number
+        return points(value, unit="fraction")
 
     @staticmethod
     def _cache_ttl_days(season: int) -> float:
@@ -133,10 +130,11 @@ class FanGraphsService:
                 if response.status_code == 403:
                     raise HttpError(
                         "FanGraphs rejected the mobile-app request (HTTP 403). "
-                        "Its Cloudflare access policy may have changed."
+                        "Its Cloudflare access policy may have changed.", status=403
                     )
                 if response.status_code == 429:
-                    raise HttpError("FanGraphs rate limited this client (HTTP 429).")
+                    raise HttpError("FanGraphs rate limited this client (HTTP 429).", status=429,
+                                    retry_after=_retry_after(getattr(response, "headers", {}).get("Retry-After")))
                 response.raise_for_status()
                 payload = response.json()
                 if not isinstance(payload, dict):
@@ -155,6 +153,8 @@ class FanGraphsService:
                     break
                 if attempt < SETTINGS.request_retries:
                     time.sleep(min(2 ** (attempt - 1), 4))
+        if isinstance(last_error, HttpError):
+            raise last_error
         raise HttpError(str(last_error or "Unknown FanGraphs HTTP error"))
 
     def _leaderboard_url(
@@ -195,9 +195,19 @@ class FanGraphsService:
             end_date=end_date,
             ind=ind,
         )
-        payload = self._request_json(FG_LEADERS_URL, params)
-        rows = payload.get("data", [])
-        return pd.DataFrame(rows if isinstance(rows, list) else [])
+        def fetch():
+            payload = self._request_json(FG_LEADERS_URL, params)
+            if not isinstance(payload, dict) or not isinstance(payload.get("data"), list):
+                raise HttpError("Malformed FanGraphs leaderboard")
+            frame = pd.DataFrame(payload["data"])
+            if not frame.empty and not set(frame).intersection((*FG_IDS, *MLB_IDS, "Name", "PlayerName")):
+                raise HttpError("Missing FanGraphs identity columns")
+            return frame
+
+        return provider_cache.request(
+            self, "FanGraphs", provider_cache.key(FG_LEADERS_URL, params),
+            min(300, self._cache_ttl_days(end) * 86400), fetch, limit=16,
+        ).copy()
 
     def _fangraphs_id(self, player_id: int) -> int | None:
         """Best-effort Chadwick lookup used only after direct MLBAM matching."""
@@ -209,21 +219,25 @@ class FanGraphsService:
             frame = pb.playerid_reverse_lookup([int(player_id)], key_type="mlbam")
             if frame is None or frame.empty:
                 return None
-            raw = frame.iloc[0].get("key_fangraphs")
-            value = int(raw) if pd.notna(raw) else None
-            if value is not None:
-                self._fg_id_cache[int(player_id)] = value
-            return value
+            if "key_mlbam" in frame:
+                frame = frame[pd.to_numeric(frame.key_mlbam, errors="coerce").eq(player_id)]
+            keys = pd.to_numeric(frame["key_fangraphs"], errors="coerce").dropna().unique()
+            if len(keys) == 1 and keys[0] > 0 and float(keys[0]).is_integer():
+                return int(keys[0])
+            return None
         except Exception as exc:
             LOGGER.info("FanGraphs ID lookup unavailable for %s: %s", player_id, exc)
             return None
 
+    @provider_cache.guarded_write
     def _remember_fangraphs_id(self, player_id: int, raw: dict[str, Any]) -> None:
         for key in ("playerid", "IDfg", "PlayerId"):
             value = raw.get(key)
             try:
                 if value is not None and str(value).strip():
-                    self._fg_id_cache[int(player_id)] = int(float(value))
+                    key_id = float(value)
+                    if key_id.is_integer() and key_id > 0:
+                        self._fg_id_cache.setdefault(int(player_id), int(key_id))
                     return
             except (TypeError, ValueError):
                 continue
@@ -231,64 +245,21 @@ class FanGraphsService:
     def _find_player_row(
         self, frame: pd.DataFrame, player_id: int, full_name: str
     ) -> pd.Series | None:
-        if frame is None or frame.empty:
-            return None
-
-        for col in ("xMLBAMID", "MLBAMID", "mlbam_id", "key_mlbam"):
-            if col in frame.columns:
-                matches = frame[pd.to_numeric(frame[col], errors="coerce") == int(player_id)]
-                if not matches.empty:
-                    return matches.iloc[0]
-
-        fg_id = self._fangraphs_id(player_id)
-        if fg_id is not None:
-            for col in ("IDfg", "playerid", "PlayerId"):
-                if col in frame.columns:
-                    matches = frame[pd.to_numeric(frame[col], errors="coerce") == fg_id]
-                    if not matches.empty:
-                        return matches.iloc[0]
-
-        target = self._normalize_name(full_name)
-        for col in ("Name", "PlayerName"):
-            if col in frame.columns and target:
-                matches = frame[
-                    frame[col].astype(str).map(self._normalize_name) == target
-                ]
-                if not matches.empty:
-                    return matches.iloc[0]
-        return None
+        return season_row(self._filter_player_rows(frame, player_id, full_name))
 
     def _filter_player_rows(
         self, frame: pd.DataFrame, player_id: int, full_name: str
     ) -> pd.DataFrame:
         if frame is None or frame.empty:
             return pd.DataFrame()
-
-        for col in ("xMLBAMID", "MLBAMID", "mlbam_id", "key_mlbam"):
-            if col in frame.columns:
-                matches = frame[
-                    pd.to_numeric(frame[col], errors="coerce") == int(player_id)
-                ]
-                if not matches.empty:
-                    return matches
-
-        fg_id = self._fangraphs_id(player_id)
-        if fg_id is not None:
-            for col in ("IDfg", "playerid", "PlayerId"):
-                if col in frame.columns:
-                    matches = frame[pd.to_numeric(frame[col], errors="coerce") == fg_id]
-                    if not matches.empty:
-                        return matches
-
-        target = self._normalize_name(full_name)
-        for col in ("Name", "PlayerName"):
-            if col in frame.columns and target:
-                matches = frame[
-                    frame[col].astype(str).map(self._normalize_name) == target
-                ]
-                if not matches.empty:
-                    return matches
-        return pd.DataFrame()
+        rows = player_rows(frame, player_id, full_name, FG_IDS, self._fangraphs_id,
+                           self.db, self._fg_id_cache.get(int(player_id)))
+        for col in FG_IDS:
+            if col in rows:
+                ids = set(pd.to_numeric(rows[col], errors="coerce").dropna())
+                if any(pid != player_id and fg in ids for pid, fg in self._fg_id_cache.items()):
+                    return rows.iloc[:0]
+        return rows
 
     def _season_frame(self, season: int, pitcher: bool) -> pd.DataFrame:
         try:
@@ -296,6 +267,8 @@ class FanGraphsService:
             if frame is not None and not frame.empty:
                 return frame
         except Exception as exc:
+            if getattr(exc, "status", None) in {403, 429}:
+                raise
             LOGGER.warning("Direct FanGraphs API failed: %s", exc)
 
         pb = self._pybaseball()
@@ -310,6 +283,7 @@ class FanGraphsService:
             if not key.startswith("_")
         )
 
+    @provider_cache.sourced("FanGraphs")
     def get_batter(self, player_id: int, full_name: str, season: int) -> dict[str, Any]:
         cached = self.db.get_player_stats(
             player_id,
@@ -320,15 +294,15 @@ class FanGraphsService:
         )
         if cached:
             return cached
-        frame = self._season_frame(season, False)
+        frame = scoped(self._season_frame(season, False), season, False)
         row = self._find_player_row(frame, player_id, full_name)
         if row is None:
             return {}
         raw = row_to_dict(row)
         self._remember_fangraphs_id(player_id, raw)
         result = {
-            "fWAR": first_existing(raw, ("WAR",)),
-            "wRC+": first_existing(raw, ("wRC+", "wRC_plus")),
+            "fWAR": metric(raw, ("WAR",)),
+            "wRC+": metric(raw, WRC_PLUS),
             "OPS": first_existing(raw, ("OPS",)),
             "ISO": first_existing(raw, ("ISO",)),
             "BABIP": first_existing(raw, ("BABIP",)),
@@ -353,6 +327,7 @@ class FanGraphsService:
             self.db.set_player_stats(player_id, FG_CACHE_SOURCE, season, "batter", result)
         return result
 
+    @provider_cache.sourced("FanGraphs")
     def get_pitcher(self, player_id: int, full_name: str, season: int) -> dict[str, Any]:
         cached = self.db.get_player_stats(
             player_id,
@@ -363,14 +338,14 @@ class FanGraphsService:
         )
         if cached:
             return cached
-        frame = self._season_frame(season, True)
+        frame = scoped(self._season_frame(season, True), season, True)
         row = self._find_player_row(frame, player_id, full_name)
         if row is None:
             return {}
         raw = row_to_dict(row)
         self._remember_fangraphs_id(player_id, raw)
         result = {
-            "fWAR": first_existing(raw, ("WAR",)),
+            "fWAR": metric(raw, ("WAR",)),
             "ERA": first_existing(raw, ("ERA",)),
             "FIP": first_existing(raw, ("FIP",)),
             "xFIP": first_existing(raw, ("xFIP",)),
@@ -388,6 +363,7 @@ class FanGraphsService:
             self.db.set_player_stats(player_id, FG_CACHE_SOURCE, season, "pitcher", result)
         return result
 
+    @provider_cache.sourced("FanGraphs")
     def get_history(
         self,
         player_id: int,
@@ -396,7 +372,7 @@ class FanGraphsService:
         end_season: int,
         pitcher: bool,
     ) -> list[dict[str, Any]]:
-        role = "pitcher_history" if pitcher else "batter_history"
+        role = f"{'pitcher' if pitcher else 'batter'}_history:R:{start_season}:{end_season}"
         cached = self.db.get_player_stats(
             player_id,
             FG_CACHE_SOURCE,
@@ -415,61 +391,39 @@ class FanGraphsService:
             ):
                 frame = direct
         except Exception as exc:
+            if getattr(exc, "status", None) in {403, 429}:
+                raise
             LOGGER.warning("Direct FanGraphs history API failed: %s", exc)
 
-        filtered = self._filter_player_rows(frame, player_id, full_name)
-        if filtered.empty:
+        filtered = self._filter_player_rows(scoped(frame, pitcher=pitcher), player_id, full_name)
+        if frame.empty:
             try:
                 pb = self._pybaseball()
                 func = pb.pitching_stats if pitcher else pb.batting_stats
                 fallback = func(start_season, end_season, qual=0, ind=1)
-                filtered = self._filter_player_rows(fallback, player_id, full_name)
+                filtered = self._filter_player_rows(scoped(fallback, pitcher=pitcher), player_id, full_name)
             except Exception as exc:
                 LOGGER.warning("pybaseball FanGraphs history failed: %s", exc)
                 return []
 
-        rows: list[dict[str, Any]] = []
-        for _, row in filtered.iterrows():
+        final_rows = []
+        for year in range(start_season, end_season + 1):
+            if not {"Season", "season"}.intersection(filtered.columns):
+                break
+            row = season_row(scoped(filtered, year, pitcher))
+            if row is None:
+                continue
             raw = row_to_dict(row)
             self._remember_fangraphs_id(player_id, raw)
-            season_value = first_existing(raw, ("Season", "season"))
-            if season_value is None:
-                continue
-            rows.append(
-                {
-                    "Season": season_value,
-                    "WAR": first_existing(raw, ("WAR",)),
-                    "wRC+": first_existing(raw, ("wRC+", "wRC_plus")),
-                    "K%": self._pct(first_existing(raw, ("K%", "K_pct"))),
-                    "BB%": self._pct(first_existing(raw, ("BB%", "BB_pct"))),
-                    "ERA": first_existing(raw, ("ERA",)),
-                    "SwStr%": self._pct(
-                        first_existing(raw, ("SwStr%", "SwStr_pct"))
-                    ),
-                }
-            )
-
-        by_season: dict[int, dict[str, Any]] = {}
-        for row in rows:
-            try:
-                year = int(float(row["Season"]))
-            except (TypeError, ValueError):
-                continue
-            if year not in by_season:
-                by_season[year] = {**row, "Season": year}
-                continue
-            current = by_season[year]
-            try:
-                current["WAR"] = float(current.get("WAR") or 0) + float(
-                    row.get("WAR") or 0
-                )
-            except (TypeError, ValueError):
-                pass
-            for metric in ("wRC+", "K%", "BB%", "ERA", "SwStr%"):
-                if row.get(metric) is not None:
-                    current[metric] = row[metric]
-
-        final_rows = [by_season[year] for year in sorted(by_season)]
+            final_rows.append({
+                "Season": year,
+                "WAR": metric(raw, ("WAR",)),
+                "wRC+": metric(raw, WRC_PLUS) if not pitcher else None,
+                "K%": metric(raw, ("K%", "K_pct"), self._pct),
+                "BB%": metric(raw, ("BB%", "BB_pct"), self._pct),
+                "ERA": metric(raw, ("ERA",)) if pitcher else None,
+                "SwStr%": metric(raw, ("SwStr%", "SwStr_pct"), self._pct),
+            })
         if final_rows:
             self.db.set_player_stats(
                 player_id,
@@ -487,7 +441,7 @@ class FanGraphsService:
         if cached is not None:
             return cached
         try:
-            frame = self._fetch_api(season, season, pitcher)
+            frame = scoped(self._fetch_api(season, season, pitcher), season, pitcher)
             row = self._find_player_row(frame, player_id, full_name)
             if row is not None:
                 raw = row_to_dict(row)
@@ -570,14 +524,15 @@ class FanGraphsService:
             end_date=end_date.isoformat(),
             ind=0,
         )
+        frame = scoped(frame, season, pitcher)
         row = self._find_player_row(frame, player_id, full_name)
         if row is None:
             return None
         raw = row_to_dict(row)
         self._remember_fangraphs_id(player_id, raw)
         return {
-            "WAR": first_existing(raw, ("WAR",)),
-            "wRC+": first_existing(raw, ("wRC+", "wRC_plus")),
+            "WAR": metric(raw, ("WAR",)),
+            "wRC+": metric(raw, WRC_PLUS),
         }
 
     def _monthly_history(
@@ -637,6 +592,7 @@ class FanGraphsService:
                 rows.append({"Period": game_date.isoformat(), **metrics})
         return rows
 
+    @provider_cache.sourced("FanGraphs")
     def get_period_history(
         self,
         player_id: int,

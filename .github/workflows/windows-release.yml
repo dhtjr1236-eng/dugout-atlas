@@ -2,7 +2,7 @@ name: Windows release
 
 on:
   push:
-    tags: ['v1.93']
+    tags: ['v1.95']
 
 permissions:
   contents: read
@@ -52,11 +52,11 @@ jobs:
           ./tools/test_installer.ps1 -Installer (Resolve-Path "release/DugoutAtlas-v$version-Setup.exe")
       - uses: actions/upload-artifact@v4
         with:
-          name: dugout-atlas-windows-v1.93
+          name: dugout-atlas-windows-v1.95
           path: |
-            release/DugoutAtlas-v1.93-Setup.exe
-            release/DugoutAtlas-v1.93-source.zip
-            release/DugoutAtlas-v1.93-SHA256SUMS.txt
+            release/DugoutAtlas-v1.95-Setup.exe
+            release/DugoutAtlas-v1.95-source.zip
+            release/DugoutAtlas-v1.95-SHA256SUMS.txt
           if-no-files-found: error
           compression-level: 0
 
@@ -71,16 +71,20 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
-          name: dugout-atlas-windows-v1.93
+          name: dugout-atlas-windows-v1.95
           path: release
       - name: Publish verified files for this commit
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          (cd release && sha256sum -c DugoutAtlas-v1.93-SHA256SUMS.txt)
-          gh release create v1.93 \
-            release/DugoutAtlas-v1.93-Setup.exe \
-            release/DugoutAtlas-v1.93-source.zip \
-            release/DugoutAtlas-v1.93-SHA256SUMS.txt \
-            --verify-tag --latest --title "Dugout Atlas v1.93" \
-            --notes-file docs/PATCH_v1.93.md
+          (cd release && sha256sum -c DugoutAtlas-v1.95-SHA256SUMS.txt)
+          if gh release view v1.95 >/dev/null 2>&1; then
+            echo 'Release already exists. Keeping the published installer.'
+            exit 0
+          fi
+          gh release create v1.95 \
+            release/DugoutAtlas-v1.95-Setup.exe \
+            release/DugoutAtlas-v1.95-source.zip \
+            release/DugoutAtlas-v1.95-SHA256SUMS.txt \
+            --verify-tag --latest --title "Dugout Atlas v1.95" \
+            --notes-file docs/PATCH_v1.95.md

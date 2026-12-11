@@ -1,4 +1,4 @@
-; Adapted from MrUmid2oo4/windows-setup-shell (MIT), commit
+﻿; Adapted from MrUmid2oo4/windows-setup-shell (MIT), commit
 ; d1e0c642c50fcce1e04a2ea3dccd697f46184518. See ../LICENSE.windows-setup-shell.
 ; Inno owns installation; custom split panels provide options -> progress -> done.
 #include "product.inc"
@@ -56,12 +56,12 @@ const
   MUTED = $00B6A697;
   ACCENT = $00FFE500;
 var
-  Korean, Launched: Boolean;
+  Korean, Launched, UpdatingExisting: Boolean;
   OptionsPage, ProgressPage, DonePage: TPanel;
   DirEdit: TNewEdit;
   DesktopCheck, MenuCheck, LaunchCheck: TNewCheckBox;
   Progress: TNewProgressBar;
-  ProgressText, StepLabel: TNewStaticText;
+  ProgressText, StepLabel, OptionsHeading, ProgressHeading, DoneHeading: TNewStaticText;
 function L(const Ko, En: string): string;
 begin
   if Korean then Result := Ko else Result := En;
@@ -78,6 +78,22 @@ begin
   Result := TPanel.Create(WizardForm); Result.Parent := WizardForm;
   Result.SetBounds(ScaleX(352), 0, ScaleX(608), ScaleY(534));
   Result.BevelOuter := bvNone; Result.Color := PANEL;
+end;
+function ExistingAppAtSelectedFolder: Boolean;
+var Dir: string;
+begin
+  Dir := Trim(DirEdit.Text);
+  Result := (Dir <> '') and FileExists(AddBackslash(Dir) + 'DugoutAtlas.exe');
+end;
+procedure RefreshOptionsCaption(Sender: TObject);
+begin
+  if ExistingAppAtSelectedFolder then begin
+    OptionsHeading.Caption := L('Dugout Atlas 업데이트', 'Update Dugout Atlas');
+    WizardForm.NextButton.Caption := L('업데이트하기', 'Update');
+  end else begin
+    OptionsHeading.Caption := L('Dugout Atlas 설치', 'Install Dugout Atlas');
+    WizardForm.NextButton.Caption := L('설치하기', 'Install');
+  end;
 end;
 procedure BrowseClick(Sender: TObject);
 var Dir: string;
@@ -101,7 +117,7 @@ begin
   WizardForm.CancelButton.BringToFront;
 end;
 procedure InitializeWizard;
-var Hero: TBitmapImage; Heading: TNewStaticText; Browse: TNewButton;
+var Hero: TBitmapImage; Browse: TNewButton;
 begin
   if WizardSilent then Exit;
   Korean := ActiveLanguage = 'korean';
@@ -115,12 +131,12 @@ begin
   StepLabel := LabelAt(WizardForm, '', 24, 552, 540, 32, 10, ACCENT);
   StepLabel.Cursor := crHand; StepLabel.OnClick := @HelpClick;
   OptionsPage := NewPanel;
-  Heading := LabelAt(OptionsPage, L('Dugout Atlas 설치', 'Install Dugout Atlas'), 32, 36, 544, 44, 22, INK);
-  Heading.Font.Style := [fsBold];
+  OptionsHeading := LabelAt(OptionsPage, L('Dugout Atlas 설치', 'Install Dugout Atlas'), 32, 36, 544, 44, 22, INK);
+  OptionsHeading.Font.Style := [fsBold];
   LabelAt(OptionsPage, L('설치 위치와 바로가기를 선택하세요.', 'Choose where to install and how to open your app.'), 32, 92, 544, 38, 11, MUTED);
   LabelAt(OptionsPage, L('설치 폴더', 'Install folder'), 32, 154, 544, 24, 11, INK);
   DirEdit := TNewEdit.Create(WizardForm); DirEdit.Parent := OptionsPage;
-  DirEdit.SetBounds(ScaleX(32), ScaleY(184), ScaleX(426), ScaleY(30)); DirEdit.Text := WizardForm.DirEdit.Text;
+  DirEdit.SetBounds(ScaleX(32), ScaleY(184), ScaleX(426), ScaleY(30)); DirEdit.Text := WizardForm.DirEdit.Text; DirEdit.OnChange := @RefreshOptionsCaption;
   Browse := TNewButton.Create(WizardForm); Browse.Parent := OptionsPage;
   Browse.SetBounds(ScaleX(468), ScaleY(182), ScaleX(108), ScaleY(34));
   Browse.Caption := L('찾아보기...', 'Browse...'); Browse.OnClick := @BrowseClick;
@@ -138,13 +154,13 @@ begin
   LabelAt(OptionsPage, L('설정과 즐겨찾기는 사용자 데이터 폴더에 저장됩니다.' + #13#10 + '업데이트하거나 제거해도 이 데이터는 유지합니다.',
     'Settings and favorites are stored in your user data folder.' + #13#10 + 'Updates and uninstall preserve that data.'), 32, 464, 544, 54, 10, MUTED);
   ProgressPage := NewPanel;
-  Heading := LabelAt(ProgressPage, L('설치 중', 'Installing'), 32, 48, 544, 44, 22, INK); Heading.Font.Style := [fsBold];
+  ProgressHeading := LabelAt(ProgressPage, L('설치 중', 'Installing'), 32, 48, 544, 44, 22, INK); ProgressHeading.Font.Style := [fsBold];
   LabelAt(ProgressPage, L('실행 파일과 분석 도구를 준비하고 있습니다.', 'Preparing Dugout Atlas and its analysis tools.'), 32, 116, 544, 52, 11, MUTED);
   Progress := TNewProgressBar.Create(WizardForm); Progress.Parent := ProgressPage;
   Progress.SetBounds(ScaleX(32), ScaleY(204), ScaleX(544), ScaleY(14)); Progress.Min := 0; Progress.Max := 100;
   ProgressText := LabelAt(ProgressPage, '0%', 32, 240, 544, 32, 12, ACCENT);
   DonePage := NewPanel;
-  Heading := LabelAt(DonePage, L('설치가 완료되었습니다', 'Ready to explore'), 32, 48, 544, 48, 22, INK); Heading.Font.Style := [fsBold];
+  DoneHeading := LabelAt(DonePage, L('설치가 완료되었습니다', 'Ready to explore'), 32, 48, 544, 48, 22, INK); DoneHeading.Font.Style := [fsBold];
   LabelAt(DonePage, L('Dugout Atlas에서 선수와 시즌을 탐색해 보세요.', 'Explore players and seasons with Dugout Atlas.'), 32, 120, 544, 56, 12, MUTED);
   LaunchCheck := TNewCheckBox.Create(WizardForm); LaunchCheck.Parent := DonePage;
   LaunchCheck.SetBounds(ScaleX(32), ScaleY(220), ScaleX(544), ScaleY(30));
@@ -158,12 +174,14 @@ begin
   OptionsPage.Visible := (CurPageID <> wpInstalling) and (CurPageID <> wpFinished);
   ProgressPage.Visible := CurPageID = wpInstalling; DonePage.Visible := CurPageID = wpFinished;
   if CurPageID = wpFinished then begin
+    if UpdatingExisting then DoneHeading.Caption := L('업데이트가 완료되었습니다', 'Update complete');
     WizardForm.CancelButton.Hide; WizardForm.NextButton.Caption := L('완료', 'Finish');
     StepLabel.Caption := L('03 / 완료  ·  도움말', '03 / FINISHED  ·  Help');
   end else if CurPageID = wpInstalling then begin
+    if UpdatingExisting then ProgressHeading.Caption := L('업데이트 중', 'Updating');
     WizardForm.NextButton.Hide; StepLabel.Caption := L('02 / 파일 설치', '02 / INSTALLING');
   end else begin
-    WizardForm.NextButton.Caption := L('설치', 'Install'); StepLabel.Caption := L('01 / 설치 옵션  ·  도움말', '01 / OPTIONS  ·  Help');
+    RefreshOptionsCaption(DirEdit); StepLabel.Caption := L('01 / 설치 옵션  ·  도움말', '01 / OPTIONS  ·  Help');
   end;
 end;
 function ShouldSkipPage(PageID: Integer): Boolean;
@@ -177,7 +195,8 @@ begin
   if Trim(DirEdit.Text) = '' then begin
     MsgBox(L('설치 폴더를 선택하세요.', 'Choose an installation folder.'), mbError, MB_OK); Result := False; Exit;
   end;
-  WizardForm.DirEdit.Text := DirEdit.Text;
+  UpdatingExisting := ExistingAppAtSelectedFolder;
+  WizardForm.DirEdit.Text := Trim(DirEdit.Text);
   if DesktopCheck.Checked then WizardSelectTasks('desktopicon') else WizardSelectTasks('!desktopicon');
   if MenuCheck.Checked then WizardSelectTasks('startmenuicon') else WizardSelectTasks('!startmenuicon');
 end;

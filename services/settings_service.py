@@ -10,28 +10,34 @@ from pathlib import Path
 
 from config.settings import CACHE_DIR, DATA_DIR, RUNTIME_ROOT, SETTINGS
 
-SOURCES = ('MLB', 'FanGraphs', 'Baseball-Reference', 'Savant')
+from services.provider_cache import SOURCES, refresh
 
 
 def clear_cache(db, source: str | None = None) -> int:
     """Delete disposable caches only. Caller must first wait for active jobs."""
     if source is not None and source not in SOURCES:
         raise ValueError('Unknown source')
+    with refresh(source):
+        return _clear_source(db, source)
+
+
+def _clear_source(db, source):
     count = 0
     with db.connection() as connection:
         rows = connection.execute('SELECT DISTINCT source, role FROM player_stats').fetchall()
         for row in rows:
             name, role = row['source'], row['role']
             matches = source is None or (
-                source == 'MLB' and name == 'mlb_ops_game_log_v1'
-                or source == 'FanGraphs' and (name.startswith('fangraphs') or (name == 'running_metrics_v1' and role != 'sprint_speed'))
+                source == 'MLB' and (name == 'mlb_ops_game_log_v1' or name.startswith('fangraphs_platoon_'))
+                or source == 'FanGraphs' and (name.startswith('fangraphs') or (name.startswith('running_metrics_v') and role != 'sprint_speed'))
                 or source == 'Baseball-Reference' and name.startswith(('bref', 'baseball_reference'))
-                or source == 'Savant' and (name.startswith('statcast') or name == 'running_metrics_v1' and role == 'sprint_speed')
+                or source == 'Savant' and (name.startswith('statcast') or name.startswith('running_metrics_v') and role == 'sprint_speed')
             )
             if matches:
                 count += connection.execute('DELETE FROM player_stats WHERE source=? AND role=?', (name, role)).rowcount
         if source in (None, 'Savant'):
             count += connection.execute('DELETE FROM pitch_stats').rowcount
+            count += connection.execute('DELETE FROM pitch_snapshots').rowcount
         if source in (None, 'MLB'):
             count += connection.execute('DELETE FROM games').rowcount
             count += connection.execute('DELETE FROM team_cache').rowcount
@@ -46,12 +52,8 @@ def clear_cache(db, source: str | None = None) -> int:
         if folder.is_dir() and not folder.is_symlink():
             shutil.rmtree(folder)
     if source in (None, 'MLB'):
-        from services.player_enhancements import _ROSTER_CACHE
+        from services.player_search import _ROSTER_CACHE
         _ROSTER_CACHE.clear()
-    if source in (None, 'FanGraphs', 'Savant'):
-        from services.compare_league_context import _CACHE, _LOCK
-        with _LOCK:
-            _CACHE.clear()
     if source in (None, 'Baseball-Reference'):
         from services.bref_service import BaseballReferenceService
         with BaseballReferenceService._daily_cache_lock:

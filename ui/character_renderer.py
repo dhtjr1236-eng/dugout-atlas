@@ -16,6 +16,9 @@ class CharacterRenderer:
     def set_headshot(self, mlbam_id: int, rgba: np.ndarray) -> None:
         self._photos[mlbam_id] = OffsetImage(rgba, zoom=1, dpi_cor=False)
 
+    def clear_headshots(self) -> None:
+        self._photos.clear()
+
     def marker(self, mlbam_id: int, name: str, color: str,
                mode: str = 'vector') -> DrawingArea | OffsetImage:
         """Reuse artwork across scrubbing; missing headshots immediately use helmets."""

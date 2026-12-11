@@ -57,7 +57,7 @@ def test_download_runs_off_gui_thread(monkeypatch):
     from ui import season_race_view
     app=QApplication.instance() or QApplication([])
     threads=[]
-    async def download(pid):
+    async def download(pid, *, saved_only=False):
         threads.append(QThread.currentThread() == app.thread())
         return None
     monkeypatch.setattr(season_race_view,'load_headshot',download)
@@ -70,3 +70,32 @@ def test_download_runs_off_gui_thread(monkeypatch):
             break
     assert threads==[False] and not view._image_workers
     view.close()
+
+
+def test_race_skips_generic_in_existing_cache_and_retries_when_online(tmp_path, monkeypatch):
+    from hashlib import sha256
+
+    cache = HeadshotCache(tmp_path)
+    raw = BytesIO()
+    Image.new('RGB', (60, 90), 'blue').save(raw, format='PNG')
+    pixels = headshots.circular_thumbnail(raw.getvalue())
+    generic = BytesIO()
+    Image.fromarray(pixels).save(generic, format='PNG')
+    monkeypatch.setattr(headshots, '_RACE_PLACEHOLDERS', {sha256(pixels.tobytes()).hexdigest()})
+    cache.write(7, generic.getvalue())
+    calls = []
+    real = BytesIO()
+    Image.new('RGB', (60, 90), 'orange').save(real, format='PNG')
+
+    async def fetch(url, **_kw):
+        calls.append(url)
+        return raw.getvalue() if len(calls) == 1 else real.getvalue()
+
+    monkeypatch.setattr(headshots, 'async_get_bytes', fetch)
+    monkeypatch.setattr(headshots, '_profile_cache', lambda: HeadshotCache(tmp_path / 'portraits'))
+    assert asyncio.run(headshots.load_headshot(7, cache, saved_only=True)) is None
+    assert not calls
+    assert asyncio.run(headshots.load_headshot(7, cache)) is None
+    assert cache.path_for(7).read_bytes() == generic.getvalue()
+    assert tuple(asyncio.run(headshots.load_headshot(7, cache))[16, 16, :3]) == (255, 165, 0)
+    assert len(calls) == 2

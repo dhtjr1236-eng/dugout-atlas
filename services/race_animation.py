@@ -9,7 +9,7 @@ import tempfile
 import threading
 from collections.abc import Callable
 
-from PIL import Image, ImageDraw, ImageFont, features
+from PIL import GifImagePlugin, Image, ImageChops, ImageDraw, ImageFont, features
 from config.theme_tokens import tokens_for, race_palette
 
 
@@ -126,25 +126,115 @@ def render_frame(snapshot: RaceSnapshot, index: int, width: int) -> Image.Image:
     return im
 
 
+def _gif_delta_tile(frame: Image.Image, delta: Image.Image, box):
+    """Crop a color-correct tile and omit unchanged pixels when a palette slot is free."""
+    tile = frame.crop(box)
+    with delta.crop(box) as area:
+        red, green, blue = area.split()
+    try:
+        with ImageChops.lighter(red, green) as rg, ImageChops.lighter(rg, blue) as maximum:
+            changed = maximum.point([0] + [255] * 255)
+    finally:
+        red.close()
+        green.close()
+        blue.close()
+    with changed:
+        # Colors used only on unchanged pixels may also serve as the transparent index.
+        hist = tile.histogram(mask=changed)
+        palette = tile.getpalette()
+        count = len(palette) // 3
+        clear = next((i for i in range(count) if not hist[i]), None)
+        if clear is None and count < 256:
+            clear = count
+            tile.putpalette(palette + [0, 0, 0])
+        if clear is not None:
+            with ImageChops.invert(changed) as unchanged:
+                tile.paste(clear, mask=unchanged)
+            return tile, {'transparency': clear}
+    return tile, {}
+
+
+def _write_gif(snapshot: RaceSnapshot, options: AnimationOptions, path: str, connection) -> None:
+    """Stream opaque chart frames, retaining one pending tile for duplicate delays.
+
+    Pillow's save_all buffers the whole animation even with a frame generator.
+    Its GIF block helpers accept paletted frames; each changed tile gets its own
+    palette so antialiasing and theme colors match the full-frame render.
+    """
+    total = options.seconds * options.fps
+    step = 1000 // options.fps
+    last_index = None
+    previous_rgb = pending = None
+    delay = 0
+    offset = (0, 0)
+    first = True
+    params = {}
+    try:
+        with open(path, 'wb') as output:
+            for frame in range(total):
+                index = round(frame * (len(snapshot.dates) - 1) / (total - 1))
+                if index != last_index:
+                    with render_frame(snapshot, index, options.width) as image:
+                        indexed = image.convert('P', palette=Image.Palette.ADAPTIVE)
+                    with indexed:
+                        current_rgb = indexed.convert('RGB')
+                        if previous_rgb is None:
+                            box = (0, 0, *indexed.size)
+                            next_tile, next_params = indexed.copy(), {}
+                            header = {'duration': step}
+                            if options.loop:
+                                header['loop'] = 0
+                            output.writelines(GifImagePlugin.getheader(indexed, info=header)[0])
+                        else:
+                            with ImageChops.difference(previous_rgb, current_rgb) as delta:
+                                box = delta.getbbox()
+                                if box:
+                                    next_tile, next_params = _gif_delta_tile(indexed, delta, box)
+                            previous_rgb.close()
+                        previous_rgb = current_rgb
+                        if box:
+                            if pending is not None:
+                                output.writelines(GifImagePlugin.getdata(
+                                    pending, offset, duration=delay, include_color_table=not first, **params))
+                                pending.close()
+                                first = False
+                            pending, params = next_tile, next_params
+                            offset = box[:2]
+                            delay = 0
+                    last_index = index
+                delay += step
+                connection.send(('render', frame + 1, total))
+            connection.send(('encode', total, total))
+            output.writelines(GifImagePlugin.getdata(
+                pending, offset, duration=delay, include_color_table=not first, **params))
+            output.write(b';')  # GIF trailer
+    finally:
+        if pending is not None:
+            pending.close()
+        if previous_rgb is not None:
+            previous_rgb.close()
+
+
 def _encode(snapshot: RaceSnapshot, options: AnimationOptions, path: str, connection) -> None:
     """Child process: cancellation can terminate even a busy image encoder."""
+    total = options.seconds * options.fps
     try:
-        frames=[]
-        total=options.seconds*options.fps
-        for frame in range(total):
-            index=round(frame*(len(snapshot.dates)-1)/(total-1))
-            frames.append(render_frame(snapshot,index,options.width))
-            connection.send(('render',frame+1,total))
-        connection.send(('encode',total,total))
-        kwargs={'save_all':True,'append_images':frames[1:],'duration':1000//options.fps}
-        if options.loop or options.format=='WEBP':
-            kwargs['loop']=0 if options.loop else 1
-        if options.format=='WEBP':
-            kwargs.update(lossless=True,method=3)
-        frames[0].save(path,format=options.format,**kwargs)
-        connection.send(('done',total,total))
+        if options.format == 'GIF':
+            _write_gif(snapshot, options, path, connection)
+        else:
+            # WebP keeps its existing lossless animation codec and loop semantics.
+            frames = []
+            for frame in range(total):
+                index = round(frame * (len(snapshot.dates) - 1) / (total - 1))
+                frames.append(render_frame(snapshot, index, options.width))
+                connection.send(('render', frame + 1, total))
+            connection.send(('encode', total, total))
+            frames[0].save(path, format=options.format, save_all=True, append_images=frames[1:],
+                           duration=1000 // options.fps, loop=0 if options.loop else 1,
+                           lossless=True, method=3)
+        connection.send(('done', total, total))
     except Exception as exc:
-        connection.send(('error',type(exc).__name__,0))
+        connection.send(('error', type(exc).__name__, 0))
     finally:
         connection.close()
 

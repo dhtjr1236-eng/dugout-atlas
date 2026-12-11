@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from config.i18n import tr
+from config.preferences import read_preferences
 
 import asyncio
 import logging
@@ -34,15 +35,18 @@ class AppController(QObject):
         self.selected_game_pk: int | None = None
         self.selected_player_id: int | None = None
         self._threads: set[TaskThread] = set()
+        self._portrait_threads: set[TaskThread] = set()
+        self._portrait_source = read_preferences()['portrait_source']
+        self._portrait_generation = 0
         self._home_request = 0
-        self._schedule_busy = False
-        self._game_busy = False
+        self._active_reads: dict[str, tuple[object, object]] = {}
+        self._queued_reads: dict[str, tuple] = {}
         self._player_busy = False
         self._trend_busy = False
         self._pending_trend_period: tuple[str, int | None] | None = None
         self._pitcher_statcast_busy = False
         self._pending_pitcher_statcast_period: str | None = None
-        self._compare_request_ids: dict[int, int] = {0: 0, 1: 0}
+        self._compare_requests: dict[int, tuple] = {}
 
         self.refresh_timer = QTimer(self)
         self.refresh_timer.setInterval(30_000)
@@ -76,6 +80,26 @@ class AppController(QObject):
         self.window.compare_view.search_requested.connect(self.search_compare_players)
         self.window.compare_view.player_selected.connect(self.load_compare_player)
 
+    @property
+    def season(self) -> int:
+        return self._season
+
+    @season.setter
+    def season(self, value: int) -> None:
+        old = getattr(self, '_season', None)
+        self._season = value
+        if old is None or old == value:
+            return
+        # Reissue only live selections, including an in-flight first load. An A→B→A
+        # season round trip gets a fresh token, even if MLBAM and year repeat.
+        view = getattr(getattr(self, "window", None), "compare_view", None)
+        requests = getattr(self, "_compare_requests", None)
+        if view is None or not requests:
+            return
+        for slot, (_, epoch, player_id, _) in list(requests.items()):
+            if epoch == view.slot_epoch(slot):
+                self.load_compare_player(slot, player_id)
+
     def start(self) -> None:
         self.load_home()
         self.load_schedule(date.today().isoformat())
@@ -102,8 +126,18 @@ class AppController(QObject):
         self._run(lambda: load_home_snapshot(self.db, season), success, on_error=failure)
 
     def apply_preferences(self) -> None:
-        from config.preferences import read_preferences
         preferences = read_preferences()
+        source = preferences['portrait_source']
+        if source != self._portrait_source:
+            self._portrait_source = source
+            self._portrait_generation += 1
+            portrait = self.window.player_view.portrait
+            portrait.clear_photo()
+            if self.selected_player_id is not None and portrait.player_id == self.selected_player_id:
+                self.load_player_portrait(self.selected_player_id)
+            advanced = getattr(self.window, '_advanced_compare_window', None)
+            if advanced is not None:
+                advanced.race.set_portrait_source(source)
         self.refresh_timer.start(preferences["refresh_seconds"] * 1000)
         self.player_refresh_timer.start(preferences["player_refresh_seconds"] * 1000)
 
@@ -113,12 +147,16 @@ class AppController(QObject):
         on_success: Callable[[Any], None],
         *,
         on_error: Callable[[str], None] | None = None,
+        portrait_request: bool = False,
     ) -> None:
         thread = TaskThread(task, self)
+        if portrait_request:
+            self._portrait_threads.add(thread)
         self._threads.add(thread)
 
         def cleanup() -> None:
             self._threads.discard(thread)
+            self._portrait_threads.discard(thread)
             thread.deleteLater()
 
         thread.succeeded.connect(on_success)
@@ -127,12 +165,35 @@ class AppController(QObject):
         thread.failed.connect(lambda _message: cleanup())
         thread.start()
 
-    def load_schedule(self, date_text: str) -> None:
-        if self._schedule_busy:
+    def _run_latest(self, channel, key, task, success, failure) -> None:
+        """Bound each channel to one live worker and one replaceable latest intent."""
+        if channel in self._active_reads:
+            if self._active_reads[channel][0] == key:
+                self._queued_reads.pop(channel, None)
+            else:
+                self._queued_reads[channel] = (key, task, success, failure)
             return
-        self._schedule_busy = True
+        ticket = object()
+        self._active_reads[channel] = (key, ticket)
+
+        def finish(callback, value):
+            if self._active_reads.get(channel) != (key, ticket):
+                return
+            del self._active_reads[channel]
+            queued = self._queued_reads.pop(channel, None)
+            if queued is None:
+                callback(value)
+            else:
+                self._run_latest(channel, *queued)
+
+        self._run(task, lambda value: finish(success, value),
+                  on_error=lambda message: finish(failure, message))
+
+    def load_schedule(self, date_text: str) -> None:
         # Polling the same day must not reset the season chosen from Home.
         if date_text != getattr(self, '_last_schedule_date', None):
+            self.selected_game_pk = None
+            self._queued_reads.pop("game", None)
             try:
                 self.season = int(date_text[:4])
             except ValueError:
@@ -153,26 +214,22 @@ class AppController(QObject):
             return games
 
         def success(games: list[GameSummary]) -> None:
-            self._schedule_busy = False
             self.window.home_view.set_schedule_state("ready" if games else "empty", date_text, len(games))
             self.window.set_games(games)
             self.window.set_busy(tr(f"{len(games)} games loaded"))
 
         def failure(message: str) -> None:
-            self._schedule_busy = False
             self.window.home_view.set_schedule_state("error", date_text)
             self._default_error(message)
 
-        self._run(task, success, on_error=failure)
+        self._run_latest("schedule", date_text, task, success, failure)
 
     def select_game(self, game_pk: int) -> None:
         self.selected_game_pk = game_pk
         self.load_game_detail(game_pk)
 
     def load_game_detail(self, game_pk: int) -> None:
-        if self._game_busy:
-            return
-        self._game_busy = True
+        game_day = getattr(self, "_last_schedule_date", None)
         self.window.set_busy(tr(f"Loading game {game_pk}…"))
 
         async def task() -> GameDetail:
@@ -185,17 +242,17 @@ class AppController(QObject):
             return detail
 
         def success(detail: GameDetail) -> None:
-            self._game_busy = False
-            if detail.game_pk and self.selected_game_pk not in (None, detail.game_pk):
+            if (detail.game_pk != game_pk or self.selected_game_pk != game_pk
+                    or game_day != getattr(self, "_last_schedule_date", None)):
                 return
             self.window.set_game_detail(detail)
             self.window.set_busy(tr(f"Updated game {game_pk}"))
 
         def failure(message: str) -> None:
-            self._game_busy = False
-            self._default_error(message)
+            if self.selected_game_pk == game_pk and game_day == getattr(self, "_last_schedule_date", None):
+                self._default_error(message)
 
-        self._run(task, success, on_error=failure)
+        self._run_latest("game", (game_day, game_pk), task, success, failure)
 
     def refresh_live(self) -> None:
         qdate = self.window.date_edit.date().toString("yyyy-MM-dd")
@@ -208,63 +265,106 @@ class AppController(QObject):
         self.refresh_selected_player()
 
     def search_players(self, query: str) -> None:
+        field = self.window.search
+        revision = field.query_version
         expected = query.strip()
 
-        async def task() -> tuple[str, list[dict[str, Any]]]:
-            return expected, await self.players.search(expected)
-
-        def success(payload: tuple[str, list[dict[str, Any]]]) -> None:
-            original, rows = payload
-            if self.window.search.text().strip() == original:
+        def success(rows: list[dict[str, Any]]) -> None:
+            if field.query_version == revision and field.query() == expected:
                 self.window.update_search_results(rows)
 
-        self._run(task, success, on_error=lambda _message: None)
+        self._run(lambda: self.players.search(expected), success,
+                  on_error=lambda _message: success([]))
 
     def search_compare_players(self, slot: int, query: str) -> None:
+        view = self.window.compare_view
+        epoch = view.slot_epoch(slot)
+        if epoch is None:
+            return
+        revision = view.query_version(slot)
         expected = query.strip()
 
-        async def task() -> tuple[int, str, list[dict[str, Any]]]:
-            return slot, expected, await self.players.search(expected)
+        def success(rows: list[dict[str, Any]]) -> None:
+            if (view.slot_epoch(slot) == epoch and view.query_version(slot) == revision
+                    and view.current_query(slot) == expected):
+                view.update_search_results(slot, rows)
 
-        def success(payload: tuple[int, str, list[dict[str, Any]]]) -> None:
-            result_slot, original, rows = payload
-            if self.window.compare_view.current_query(result_slot) == original:
-                self.window.compare_view.update_search_results(result_slot, rows)
-
-        self._run(task, success, on_error=lambda _message: None)
+        self._run(lambda: self.players.search(expected), success,
+                  on_error=lambda _message: success([]))
 
     def load_compare_player(self, slot: int, player_id: int) -> None:
-        if slot not in self._compare_request_ids:
+        from services.provider_cache import snapshot
+        view = self.window.compare_view
+        epoch = view.slot_epoch(slot)
+        if epoch is None:
             return
-        self._compare_request_ids[slot] += 1
-        request_id = self._compare_request_ids[slot]
         season = self.season
-        self.window.compare_view.set_loading(slot, player_id)
+        owner = (object(), epoch, player_id, season)
+        self._compare_requests[slot] = owner
+        versions = snapshot()
+        view.set_loading(slot, player_id)
         self.window.set_busy(tr(f"Loading comparison player {player_id}…"))
 
-        async def task() -> Any:
+        def current():
+            if (self._compare_requests.get(slot) != owner or view.slot_epoch(slot) != epoch
+                    or self.season != season):
+                return False
+            if versions != snapshot():
+                # Invalidation interrupted this live slot. Replace the request rather
+                # than publishing stale data or leaving its loading label stuck.
+                self.load_compare_player(slot, player_id)
+                return False
+            return True
+
+        async def task():
             return await self.players.get_bundle(player_id, season)
 
-        def success(bundle: Any) -> None:
-            if self._compare_request_ids.get(slot) != request_id:
+        def failure(message):
+            if current():
+                view.set_load_failed(slot)
+                self._default_error(message)
+
+        def success(bundle):
+            if not current():
                 return
-            self.window.compare_view.set_player(slot, bundle)
+            if bundle.profile.id != player_id:
+                failure("Comparison player ID mismatch")
+                return
+            view.set_player(slot, bundle)
             self.window.set_busy(tr(f"Compare loaded: {bundle.profile.full_name}"))
+            loader = getattr(self, "_compare_position_loader", None)
+            if loader is None or bundle.profile.is_pitcher:
+                return
 
-        self._run(task, success)
+            def league_success(payload):
+                if current():
+                    view.set_league_context(slot, payload)
 
-    def load_player(self, player_id: int, season: int | None = None) -> None:
+            def league_failure(message):
+                if current():
+                    view.set_league_context(slot, {})
+                    LOGGER.warning("League Position unavailable: %s", message)
+
+            self._run(lambda: loader(self.players, bundle, season), league_success, on_error=league_failure)
+
+        self._run(task, success, on_error=failure)
+
+    def load_player(self, player_id: int, season: int | None = None, *, navigate: bool = True) -> None:
         requested_season = self.season if season is None else season
         request_key = (player_id, requested_season)
         if self._player_busy and getattr(self, '_player_request_key', None) == request_key:
+            if navigate:
+                self.window.tabs.setCurrentWidget(self.window.player_view)
             return
         self._player_request_key = request_key
         self._player_generation = getattr(self, '_player_generation', 0) + 1
         generation = self._player_generation
-        self.season = requested_season
+        if navigate:
+            self.season = requested_season
         self.selected_player_id = player_id
         self._player_busy = True
-        self.window.show_player_loading(player_id)
+        if navigate:
+            self.window.show_player_loading(player_id)
         season = self.season
 
         async def task() -> Any:
@@ -291,22 +391,29 @@ class AppController(QObject):
             if generation != self._player_generation:
                 return
             self._player_busy = False
-            self._default_error(message)
+            if navigate:
+                self._default_error(message)
+            else:
+                LOGGER.warning("Background player refresh failed: %s", message)
 
         self._run(task, success, on_error=failure)
 
     def refresh_selected_player(self) -> None:
         """Refresh selected-player data so current-season FanGraphs values advance."""
         if self.selected_player_id is not None and not self._player_busy:
-            self.load_player(self.selected_player_id)
+            self.load_player(self.selected_player_id, navigate=False)
 
     def load_player_portrait(self, player_id: int) -> None:
         """Shared by the base loader and the installed season-selection loader."""
         from services.headshots import load_profile_portrait
-        self._run(lambda: load_profile_portrait(player_id),
-                  lambda data: self.window.player_view.portrait.set_photo(player_id, data)
-                  if self.selected_player_id == player_id else None,
-                  on_error=lambda _message: None)
+        self._portrait_generation += 1
+        generation, source = self._portrait_generation, self._portrait_source
+        def loaded(data):
+            if self.selected_player_id == player_id and generation == self._portrait_generation:
+                self.window.player_view.portrait.set_photo(player_id, data, source=source)
+
+        self._run(lambda: load_profile_portrait(player_id, saved_only=(source == 'saved')),
+                  loaded, on_error=lambda _message: None, portrait_request=True)
 
     def load_player_trend(self, period: str) -> None:
         bundle = self.window.player_view.current_bundle
@@ -324,7 +431,8 @@ class AppController(QObject):
 
         player_id = bundle.profile.id
         full_name = bundle.profile.full_name
-        season = getattr(self.window.player_view, "current_trend_season", None) or self.season
+        season = (getattr(self.window.player_view, "current_trend_season", None)
+                  or getattr(self, "selected_player_season", None) or self.season)
         generation = getattr(self, '_player_generation', 0)
         self._trend_busy = True
         self._pending_trend_period = None
@@ -439,12 +547,13 @@ class AppController(QObject):
             or self.selected_player_id != bundle.profile.id
         ):
             return
+        season = getattr(self, "selected_player_season", None) or self.season
         if period == "yearly":
             self.window.player_view.set_pitcher_statcast_period(
                 "yearly",
                 {
                     "period": "yearly",
-                    "label": str(self.season),
+                    "label": str(season),
                     "statcast": bundle.statcast,
                     "pitch_table": bundle.pitch_table,
                     "velocity_history": bundle.velocity_history,
@@ -457,7 +566,6 @@ class AppController(QObject):
             return
 
         player_id = bundle.profile.id
-        season = self.season
         self._pitcher_statcast_busy = True
         generation = getattr(self, '_player_generation', 0)
         self._pending_pitcher_statcast_period = None

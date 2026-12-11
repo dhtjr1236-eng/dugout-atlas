@@ -19,6 +19,8 @@ from database.sqlite_manager import SQLiteManager
 from services.dataframe_utils import first_existing, numeric, row_to_dict
 from services.base_http import sync_get_text
 from services.freshness import source_ttl_days
+from services import provider_cache
+from services.stat_rules import metric, points, scoped
 
 LOGGER = logging.getLogger(__name__)
 
@@ -52,6 +54,69 @@ SWING_DESCRIPTIONS = {
 WHIFF_DESCRIPTIONS = {"swinging_strike", "swinging_strike_blocked", "missed_bunt"}
 
 
+EXPECTED = {
+    "xBA": ("est_ba", "xba", "x_ba"),
+    "xSLG": ("est_slg", "xslg", "x_slg"),
+    "xwOBA": ("est_woba", "xwoba", "x_woba"),
+}
+
+
+def regular_pitches(frame, player_id, season, role="pitcher"):
+    """Only verified regular-season pitches. Track incomplete downloads separately."""
+    if frame is None:
+        raise ValueError("Missing Statcast response")
+    if frame.empty:
+        return frame.copy()
+    if not {role, "game_date", "game_type"} <= set(frame):
+        result = frame.iloc[:0].copy()
+        result.attrs["incomplete"] = True
+        return result
+    dates = pd.to_datetime(frame.game_date, format="ISO8601", errors="coerce")
+    ids = pd.to_numeric(frame[role], errors="coerce")
+    types = frame.game_type.astype("string").str.strip().str.upper()
+    keep = ids.eq(player_id) & dates.dt.year.eq(season) & types.eq("R")
+    if "game_year" in frame:
+        keep &= pd.to_numeric(frame.game_year, errors="coerce").eq(season)
+    result = frame.loc[keep].copy().reset_index(drop=True)
+    if (ids.isna().any() or dates.isna().any() or not ids.eq(player_id).all()
+            or not types.isin(["R", "S", "E", "A", "F", "D", "L", "W", "P", "C"]).all()
+            or not dates.dt.year.eq(season).all()):
+        result.attrs["incomplete"] = True
+    return result
+
+
+def numeric_column(frame, name):
+    values = pd.to_numeric(frame.get(name, pd.Series(index=frame.index, dtype=float)), errors="coerce")
+    return values.where(np.isfinite(values))
+
+
+def arsenal(frame):
+    if frame.empty or "pitch_type" not in frame:
+        return []
+    rows = []
+    for code, group in frame.dropna(subset=["pitch_type"]).groupby("pitch_type"):
+        velo = numeric_column(group, "release_speed")
+        velo = velo[velo.gt(0)]
+        spin = numeric_column(group, "release_spin_rate")
+        spin = spin[spin.gt(0)]
+        delta = numeric_column(group, "delta_run_exp")
+        swings, whiff, _ = StatcastService._swing_metrics(group)
+        rows.append({
+            "pitch_type": PITCH_NAMES.get(str(code), str(code)),
+            "pitch_code": str(code),
+            "Pitches": len(group),
+            "Swings": swings,
+            "Velocity N": int(velo.count()),
+            "Usage %": len(group) / len(frame) * 100,
+            "Avg Velocity": float(velo.mean()) if len(velo) else None,
+            "Max Velocity": float(velo.max()) if len(velo) else None,
+            "Spin Rate": float(spin.mean()) if len(spin) else None,
+            "Run Value": float(-delta.sum()) if delta.notna().any() else None,
+            "Whiff %": whiff,
+        })
+    return sorted(rows, key=lambda row: -row["Pitches"])
+
+
 class StatcastService:
     def __init__(self, db: SQLiteManager) -> None:
         self.db = db
@@ -59,26 +124,35 @@ class StatcastService:
         self._pitch_frames = OrderedDict()
         self._pitch_lock = threading.Lock()
 
+    @provider_cache.sourced("Savant")
     def pitcher_frame(self, player_id: int, season: int, *, allow_download: bool = True) -> pd.DataFrame:
         """Bounded in-process reuse; no persistent raw cache or schema changes."""
         start, end = self.season_dates(season)
-        key = (int(player_id), int(season), start, end)
+        key = (int(player_id), int(season), start, end, "R", provider_cache.stamp("Savant"))
         ttl = source_ttl_days(season, savant=True) * 86400
         with self._pitch_lock:
             cached = self._pitch_frames.get(key)
+            if cached and cached[1].attrs.get("incomplete"):
+                ttl = min(ttl, 15)
             if cached and time.monotonic() - cached[0] < ttl:
                 self._pitch_frames.move_to_end(key)
                 return cached[1].copy()
             if not allow_download:
                 raise LookupError("Raw pitch data is not in the active memory cache")
-            frame = self._pybaseball().statcast_pitcher(start, end, int(player_id))
-            if frame is None:
-                frame = pd.DataFrame()
-            self._pitch_frames[key] = (time.monotonic(), frame.copy())
-            self._pitch_frames.move_to_end(key)
-            while len(self._pitch_frames) > 2:
-                self._pitch_frames.popitem(last=False)
-            return frame.copy()
+        def fetch():
+            raw = self._pybaseball().statcast_pitcher(start, end, int(player_id))
+            result = regular_pitches(raw, player_id, season)
+            if not result.empty or not result.attrs.get("incomplete"):
+                with provider_cache.publishing() as current:
+                    if current:
+                        with self._pitch_lock:
+                            self._pitch_frames[key] = (time.monotonic(), result.copy())
+                            self._pitch_frames.move_to_end(key)
+                            while len(self._pitch_frames) > 2:
+                                self._pitch_frames.popitem(last=False)
+            return result
+
+        return provider_cache.request(self, "Savant", ("pitcher", key), 0, fetch).copy()
 
     @staticmethod
     def _pybaseball() -> Any:
@@ -99,28 +173,13 @@ class StatcastService:
             end = f"{season}-11-30"
         return start, end
 
-    @staticmethod
-    def _percent_points(value: Any) -> Any:
-        if value is None:
-            return None
-        if isinstance(value, str):
-            text = value.strip()
-            if text.endswith("%"):
-                text = text[:-1]
-            try:
-                value = float(text)
-            except ValueError:
-                return value
-        try:
-            number = float(value)
-        except (TypeError, ValueError):
-            return value
-        return number * 100.0 if 0 <= abs(number) <= 1.0 else number
+    _percent_points = staticmethod(points)
 
+    @provider_cache.sourced("Savant")
     def get_batter_metrics(self, player_id: int, season: int) -> dict[str, Any]:
         cached = self.db.get_player_stats(
             player_id,
-            "statcast_batter_v5",
+            "statcast_batter_R_v6",
             season,
             "batter",
             source_ttl_days(season, savant=True),
@@ -130,7 +189,15 @@ class StatcastService:
 
         pb = self._pybaseball()
         start, end = self.season_dates(season)
-        frame = pb.statcast_batter(start, end, int(player_id))
+        errors = []
+        try:
+            frame = provider_cache.request(
+                self, "Savant", ("batter", player_id, season, "R", start, end), 0,
+                lambda: regular_pitches(pb.statcast_batter(start, end, int(player_id)), player_id, season, "batter"),
+            ).copy()
+        except Exception as exc:
+            errors.append(f"Statcast pitches: {exc}")
+            frame = pd.DataFrame()
         result = self._aggregate_batter(frame)
         sources: list[dict[str, str]] = []
 
@@ -151,7 +218,7 @@ class StatcastService:
                 },
                 fallback=lambda: pb.statcast_batter_exitvelo_barrels(season, minBBE=1),
             )
-            row = self._find_player(contact, player_id)
+            row = self._find_expected_row(contact, player_id, season, False)
             if row is not None:
                 raw = row_to_dict(row)
                 overrides = {
@@ -168,6 +235,7 @@ class StatcastService:
                     "as_of": datetime.now(UTC).isoformat(timespec="seconds"),
                 })
         except Exception as exc:
+            errors.append(f"Savant contact: {exc}")
             LOGGER.warning("Savant contact leaderboard unavailable: %s", exc)
 
         # Expected statistics use Savant's season leaderboard because xBA/xSLG/
@@ -188,21 +256,17 @@ class StatcastService:
                 },
                 fallback=lambda: pb.statcast_batter_expected_stats(season, minPA=1),
             )
-            row = self._find_player(expected, player_id)
+            row = self._find_expected_row(expected, player_id, season, False)
             if row is not None:
                 raw = row_to_dict(row)
-                overrides = {
-                    "xBA": first_existing(raw, ("est_ba", "xba", "x_ba")),
-                    "xSLG": first_existing(raw, ("est_slg", "xslg", "x_slg")),
-                    "xwOBA": first_existing(raw, ("est_woba", "xwoba", "x_woba")),
-                }
-                result.update({key: value for key, value in overrides.items() if value is not None})
+                result.update({name: metric(raw, columns) for name, columns in EXPECTED.items()})
                 sources.append({
                     "name": "Baseball Savant Expected Statistics",
                     "url": expected_url,
                     "as_of": datetime.now(UTC).isoformat(timespec="seconds"),
                 })
         except Exception as exc:
+            errors.append(f"Savant expected stats: {exc}")
             LOGGER.warning("Savant expected-stat leaderboard unavailable: %s", exc)
 
         if frame is not None and not frame.empty:
@@ -213,16 +277,18 @@ class StatcastService:
             })
         if sources:
             result["_sources"] = sources
-        if result:
-            self.db.set_player_stats(player_id, "statcast_batter_v5", season, "batter", result)
+        if errors:
+            result["_errors"] = errors
+        if result and not errors and not frame.attrs.get("incomplete"):
+            self.db.set_player_stats(player_id, "statcast_batter_R_v6", season, "batter", result)
         return result
 
     def _aggregate_batter(self, frame: pd.DataFrame) -> dict[str, Any]:
         if frame is None or frame.empty:
             return {}
         result: dict[str, Any] = {}
-        launch_speed = pd.to_numeric(frame.get("launch_speed"), errors="coerce")
-        launch_angle = pd.to_numeric(frame.get("launch_angle"), errors="coerce")
+        launch_speed = numeric_column(frame, "launch_speed")
+        launch_angle = numeric_column(frame, "launch_angle")
         bbe_mask = launch_speed.notna()
         bbe = launch_speed[bbe_mask]
         if not bbe.empty:
@@ -242,19 +308,11 @@ class StatcastService:
                 ).dropna()
                 if not barrels.empty:
                     result["Barrel %"] = float((barrels == 1).mean() * 100)
-            sweet = launch_angle[bbe_mask].between(8, 32, inclusive="both")
-            result["Sweet Spot %"] = float(sweet.mean() * 100)
+            sweet = launch_angle[bbe_mask].dropna().between(8, 32, inclusive="both")
+            if not sweet.empty:
+                result["Sweet Spot %"] = float(sweet.mean() * 100)
             result["Exit Velocities"] = [float(v) for v in bbe.dropna().tolist()]
 
-        for out_name, column in (
-            ("xBA", "estimated_ba_using_speedangle"),
-            ("xSLG", "estimated_slg_using_speedangle"),
-            ("xwOBA", "estimated_woba_using_speedangle"),
-        ):
-            if column in frame.columns:
-                values = pd.to_numeric(frame[column], errors="coerce").dropna()
-                if not values.empty:
-                    result[out_name] = float(values.mean())
 
         swing, whiff, chase = self._swing_metrics(frame)
         result["Whiff %"] = whiff
@@ -262,16 +320,22 @@ class StatcastService:
         result["Swings"] = swing
         return result
 
+    @provider_cache.sourced("Savant")
     def get_pitcher_metrics(self, player_id: int, season: int) -> dict[str, Any]:
         cached = self.db.get_player_stats(
-            player_id, "statcast_pitcher_v5", season, "pitcher", source_ttl_days(season, savant=True)
+            player_id, "statcast_pitcher_R_v6", season, "pitcher", source_ttl_days(season, savant=True)
         )
         if cached is not None:
             return cached
 
         pb = self._pybaseball()
         start, end = self.season_dates(season)
-        frame = self.pitcher_frame(player_id, season)
+        errors = []
+        try:
+            frame = self.pitcher_frame(player_id, season)
+        except Exception as exc:
+            errors.append(f"Statcast pitches: {exc}")
+            frame = pd.DataFrame()
         result = self._aggregate_pitcher(frame)
 
         try:
@@ -280,34 +344,37 @@ class StatcastService:
                 {"type": "pitcher", "year": season, "position": "", "team": "", "filterType": "pa", "min": 1, "csv": "true"},
                 fallback=lambda: pb.statcast_pitcher_expected_stats(season, minPA=1),
             )
-            row = self._find_expected_row(expected, player_id)
+            row = self._find_expected_row(expected, player_id, season, True)
             if row is not None:
                 raw = row_to_dict(row)
-                result.update(
-                    {
-                        "xERA": first_existing(raw, ("xera", "xERA", "est_era")),
-                        "xBA": first_existing(raw, ("xba", "xBA", "est_ba")),
-                        "xSLG": first_existing(raw, ("xslg", "xSLG", "est_slg")),
-                        "xwOBA": first_existing(raw, ("xwoba", "xwOBA", "est_woba")),
-                    }
-                )
+                result.update({name: metric(raw, columns) for name, columns in EXPECTED.items()})
+                result["xERA"] = metric(raw, ("xera", "est_era"))
+                result["_sources"] = [{
+                    "name": "Baseball Savant Expected Statistics",
+                    "url": "https://baseballsavant.mlb.com/leaderboard/expected_statistics",
+                    "as_of": datetime.now(UTC).isoformat(timespec="seconds"),
+                }]
         except Exception as exc:
+            errors.append(f"Savant expected stats: {exc}")
             LOGGER.warning("Expected-stats leaderboard unavailable: %s", exc)
 
-        if result:
+        if errors:
+            result["_errors"] = errors
+        if not frame.empty:
             result["_source"] = {
                 "name": "Baseball Savant Statcast pitch-level data",
                 "url": "https://baseballsavant.mlb.com/statcast_search",
                 "as_of": datetime.now(UTC).isoformat(timespec="seconds"),
             }
-            self.db.set_player_stats(player_id, "statcast_pitcher_v5", season, "pitcher", result)
+        if result and not errors and not frame.attrs.get("incomplete"):
+            self.db.set_player_stats(player_id, "statcast_pitcher_R_v6", season, "pitcher", result)
         return result
 
     def _aggregate_pitcher(self, frame: pd.DataFrame) -> dict[str, Any]:
         if frame is None or frame.empty:
             return {}
         swings, whiff, chase = self._swing_metrics(frame)
-        launch_speed = pd.to_numeric(frame.get("launch_speed"), errors="coerce").dropna()
+        launch_speed = numeric_column(frame, "launch_speed").dropna()
         result: dict[str, Any] = {
             "Whiff %": whiff,
             "Chase %": chase,
@@ -315,27 +382,19 @@ class StatcastService:
         }
         if not launch_speed.empty:
             result["Average Exit Velocity Allowed"] = float(launch_speed.mean())
-        for out_name, column in (
-            ("xBA", "estimated_ba_using_speedangle"),
-            ("xSLG", "estimated_slg_using_speedangle"),
-            ("xwOBA", "estimated_woba_using_speedangle"),
-        ):
-            if column in frame.columns:
-                values = pd.to_numeric(frame[column], errors="coerce").dropna()
-                if not values.empty:
-                    result[out_name] = float(values.mean())
         return result
 
     @staticmethod
-    def _find_expected_row(frame: pd.DataFrame, player_id: int) -> pd.Series | None:
-        if frame is None or frame.empty:
+    def _find_expected_row(frame, player_id, season, pitcher):
+        frame = scoped(frame, season, pitcher)
+        identity = "pitcher" if pitcher else "batter"
+        cols = [c for c in ("player_id", "mlbam_id", "playerid", identity, "id") if c in frame]
+        if not cols:
             return None
-        for col in ("player_id", "pitcher", "mlbam_id", "id"):
-            if col in frame.columns:
-                matches = frame[pd.to_numeric(frame[col], errors="coerce") == int(player_id)]
-                if not matches.empty:
-                    return matches.iloc[0]
-        return None
+        ids = frame[cols].apply(pd.to_numeric, errors="coerce")
+        rows = frame[ids.eq(player_id).any(axis=1) & (ids.isna() | ids.eq(player_id)).all(axis=1)]
+        rows = rows.drop_duplicates()
+        return rows.iloc[0] if len(rows) == 1 else None
 
     @staticmethod
     def _swing_metrics(frame: pd.DataFrame) -> tuple[int, float | None, float | None]:
@@ -356,6 +415,7 @@ class StatcastService:
                 chase = float((swing_mask & out_zone).sum() / out_zone_pitches * 100)
         return swings, whiff, chase
 
+    @provider_cache.sourced("Savant")
     def get_pitch_arsenal(self, player_id: int, season: int) -> list[dict[str, Any]]:
         cached = self.db.get_pitch_stats(player_id, season, source_ttl_days(season, savant=True))
         if cached is not None:
@@ -363,35 +423,21 @@ class StatcastService:
         pb = self._pybaseball()
         start, end = self.season_dates(season)
         frame = self.pitcher_frame(player_id, season)
-        if frame is None or frame.empty or "pitch_type" not in frame.columns:
-            return []
-
-        total = len(frame)
-        rows: list[dict[str, Any]] = []
-        for pitch_code, group in frame.dropna(subset=["pitch_type"]).groupby("pitch_type"):
-            velo = pd.to_numeric(group.get("release_speed"), errors="coerce")
-            spin = pd.to_numeric(group.get("release_spin_rate"), errors="coerce")
-            delta = pd.to_numeric(group.get("delta_run_exp"), errors="coerce")
-            rows.append(
-                {
-                    "pitch_type": PITCH_NAMES.get(str(pitch_code), str(pitch_code)),
-                    "pitch_code": str(pitch_code),
-                    "Usage %": float(len(group) / total * 100) if total else None,
-                    "Avg Velocity": float(velo.mean()) if velo.notna().any() else None,
-                    "Max Velocity": float(velo.max()) if velo.notna().any() else None,
-                    "Spin Rate": float(spin.mean()) if spin.notna().any() else None,
-                    "Run Value": float(-delta.sum()) if delta.notna().any() else None,
-                    "Whiff %": self._pitch_whiff_percent(group),
-                }
-            )
-        rows.sort(key=lambda row: float(row.get("Usage %") or 0), reverse=True)
-        self.db.set_pitch_stats(player_id, season, rows)
+        if frame is None:
+            raise ValueError("Missing pitch response")
+        rows = arsenal(frame)
+        complete = not frame.attrs.get("incomplete") and (
+            frame.empty or ("pitch_type" in frame and frame.pitch_type.notna().all()
+                            and frame.pitch_type.astype(str).str.strip().ne("").all()))
+        if complete:
+            self.db.set_pitch_stats(player_id, season, rows)
         return rows
 
+    @provider_cache.sourced("Savant")
     def get_velocity_history(self, player_id: int, season: int) -> list[dict[str, Any]]:
         """Return a monthly primary-fastball velocity trend from Statcast."""
         cached = self.db.get_player_stats(
-            player_id, "statcast_velocity_v3", season, "velocity_history", source_ttl_days(season, savant=True)
+            player_id, "statcast_velocity_R_v4", season, "velocity_history", source_ttl_days(season, savant=True)
         )
         if cached and isinstance(cached.get("rows"), list) and cached["rows"]:
             return cached["rows"]
@@ -403,7 +449,8 @@ class StatcastService:
             return []
 
         work = frame.copy()
-        work["release_speed"] = pd.to_numeric(work["release_speed"], errors="coerce")
+        work["release_speed"] = numeric_column(work, "release_speed")
+        work = work[work.release_speed.gt(0)].copy()
         work["game_date"] = pd.to_datetime(work.get("game_date"), errors="coerce")
         work = work.dropna(subset=["release_speed", "game_date"])
         if work.empty:
@@ -430,9 +477,9 @@ class StatcastService:
             for month, row in grouped.iterrows()
             if pd.notna(row["mean"])
         ]
-        if rows:
+        if rows and not frame.attrs.get("incomplete"):
             self.db.set_player_stats(
-                player_id, "statcast_velocity_v3", season, "velocity_history", {"rows": rows}
+                player_id, "statcast_velocity_R_v4", season, "velocity_history", {"rows": rows}
             )
         return rows
 
@@ -464,17 +511,24 @@ class StatcastService:
         self, url: str, params: dict[str, Any], *, fallback: Any | None = None
     ) -> pd.DataFrame:
         """Fetch an official Savant CSV directly, bypassing pybaseball's cache."""
-        try:
+        def fetch():
             text = sync_get_text(url, params=params)
-            frame = pd.read_csv(StringIO(text))
-            return self._normalize_leaderboard_columns(frame)
+            frame = self._normalize_leaderboard_columns(pd.read_csv(StringIO(text)))
+            if len(frame.columns) < 2 or not frame.columns.is_unique:
+                raise ValueError("Invalid Savant CSV headers")
+            return frame
+
+        try:
+            season = params.get("year") or params.get("max_season") or params.get("endYear") or params.get("seasonEnd")
+            ttl = source_ttl_days(season, savant=True) * 86400 if season else 300
+            return provider_cache.request(self, "Savant", provider_cache.key(url, params), ttl, fetch).copy()
         except Exception as exc:
             LOGGER.warning("Direct Baseball Savant CSV failed: %s", exc)
-            if fallback is None:
+            if fallback is None or getattr(exc, "status", None) in {403, 429}:
                 raise
-            frame = fallback()
-            return self._normalize_leaderboard_columns(frame)
+            return self._normalize_leaderboard_columns(fallback())
 
+    @provider_cache.sourced("Savant")
     def get_defense(self, player_id: int, season: int, position: str) -> dict[str, Any]:
         """Return Baseball Savant defensive metrics for a fielder.
 
@@ -621,7 +675,7 @@ class StatcastService:
             result["_sources"] = sources
         if defense_errors:
             result["_errors"] = defense_errors
-        if any(not key.startswith("_") and value is not None for key, value in result.items()):
+        if not defense_errors and any(not key.startswith("_") and value is not None for key, value in result.items()):
             self.db.set_player_stats(
                 player_id, cache_source, season, "defense", result
             )

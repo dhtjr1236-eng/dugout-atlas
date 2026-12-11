@@ -56,6 +56,7 @@ def _service(frame: pd.DataFrame) -> PlayerService:
 def _frame() -> pd.DataFrame:
     return pd.DataFrame(
         {
+            "pitcher": 123, "game_type": "R",
             "game_date": ["2026-08-31", "2026-09-10", "2026-09-10", "2026-09-14"],
             "pitch_type": ["FF", "FF", "SL", "FF"],
             "release_speed": [96.0, 97.0, 86.0, 98.0],

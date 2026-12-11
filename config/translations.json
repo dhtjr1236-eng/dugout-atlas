@@ -520,6 +520,26 @@
     "ja": "リーグ内の位置"
   },
   {
+    "en": "Top ~{percent}%",
+    "ko": "상위 약 {percent}%",
+    "ja": "上位約{percent}%"
+  },
+  {
+    "en": "Top <1%",
+    "ko": "상위 1% 미만",
+    "ja": "上位1%未満"
+  },
+  {
+    "en": "No data",
+    "ko": "데이터 없음",
+    "ja": "データなし"
+  },
+  {
+    "en": "Share of the comparison group with a strictly higher value; ties count together.",
+    "ko": "비교 대상 중 기록이 더 높은 선수의 비율입니다. 동점인 선수는 같은 비율로 표시됩니다.",
+    "ja": "比較対象のうち、記録が上回る選手の割合です。同じ記録の選手は同じ割合で表示されます。"
+  },
+  {
     "en": "Head-to-Head",
     "ko": "선수 간 비교",
     "ja": "選手間の比較"
@@ -2370,9 +2390,9 @@
     "ja": "日付"
   },
   {
-    "en": "Pitch analysis · 1.81 beta3",
-    "ko": "투수 분석 · 1.81 beta3",
-    "ja": "投手分析 · 1.81 beta3"
+    "en": "Pitch analysis",
+    "ko": "투수 분석",
+    "ja": "投手分析"
   },
   {
     "en": "Season in review · favorite players",
@@ -2467,5 +2487,15 @@
   {"en": "Season Race requires the same season for selected players A, B and C.", "ko": "시즌 레이스는 선택한 선수 A·B·C의 시즌이 모두 같아야 합니다.", "ja": "シーズンレースには選択した選手A・B・Cのシーズン一致が必要です。"},
   {"en": "Select two or three players; the race uses slots A, B and optionally C.", "ko": "선수 A·B를 선택하세요. C를 추가하면 세 선수가 함께 레이스를 진행합니다.", "ja": "選手A・Bを選択してください。Cを追加すると3選手でレースを行います。"},
   {"en": "OPS requires batting roles for every player.", "ko": "OPS는 모든 선수의 타격 역할을 선택해야 합니다.", "ja": "OPSは全選手の打撃を選択してください。"},
-  {"en": "Clear player", "ko": "선수 선택 해제", "ja": "選手の選択を解除"}
+  {"en": "Clear player", "ko": "선수 선택 해제", "ja": "選手の選択を解除"},
+  {"en": "Official MLB photos", "ko": "MLB 공식 사진", "ja": "MLB公式写真"},
+  {"en": "Saved photos only", "ko": "저장된 사진만", "ja": "保存済み写真のみ"},
+  {"en": "Player photo source", "ko": "선수 사진 출처", "ja": "選手写真の取得元"},
+  {"en": "Saved photos only uses existing images without downloading. Missing photos use an illustration.", "ko": "저장된 사진만 사용하면 다운로드하지 않습니다. 사진이 없으면 기본 그림이 표시됩니다.", "ja": "保存済み写真のみを使い、ダウンロードは行いません。写真がない場合はイラストが表示されます。"},
+  {"en": "Saved player photo", "ko": "저장된 선수 사진", "ja": "保存済みの選手写真"},
+  {"en": "Saved player photo · may not be current", "ko": "저장된 선수 사진 · 최신 사진이 아닐 수 있음", "ja": "保存済みの選手写真 · 最新の写真とは限りません"},
+  {"en": "MLB source · cached photo may not be current", "ko": "MLB 출처 · 저장된 사진은 최신이 아닐 수 있음", "ja": "MLB提供 · キャッシュ済みの写真は最新とは限りません"},
+  {"en": "Lookup failed · Retry", "ko": "조회 실패 · 다시 시도", "ja": "取得失敗 · 再試行"},
+  {"en": "Previous value", "ko": "이전 값", "ja": "前回の値"},
+  {"en": "Velocity N", "ko": "구속 표본 N", "ja": "球速標本 N"}
 ]

@@ -1,6 +1,8 @@
 """Provider-returned cumulative fWAR only; no game-WAR sums or synthetic points."""
 from __future__ import annotations
 
+from services.provider_cache import sourced
+
 import json
 import math
 import threading
@@ -275,6 +277,7 @@ class RaceService:
         except (KeyError, TypeError, RaceError):
             return None
 
+    @sourced("FanGraphs")
     def fetch(self, player: RacePlayer, axis: SeasonAxis, day: str, cancel: threading.Event) -> Point | None:
         if player.fg_id is None or day not in axis.dates:
             raise RaceError('Unverified player or date')

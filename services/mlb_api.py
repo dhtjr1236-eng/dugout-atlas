@@ -347,7 +347,7 @@ class MLBApiService:
     ) -> dict[str, Any]:
         payload = await async_get_json(
             f"{self.base}/v1/people/{player_id}/stats",
-            params={"stats": "season", "group": group, "season": season},
+            params={"stats": "season", "group": group, "season": season, "gameType": "R"},
         )
         stats = payload.get("stats", []) or []
         for bucket in stats:
@@ -363,6 +363,7 @@ class MLBApiService:
         payload = await async_get_json(
             f"{self.base}/v1/people/search",
             params={"names": text, "sportIds": 1, "hydrate": "currentTeam"},
+            timeout=5, retries=1,
         )
         results: list[dict[str, Any]] = []
         for person in payload.get("people", []) or []:
@@ -421,13 +422,14 @@ class MLBApiService:
                     {
                         "team_id": int(team.get("id", 0)),
                         "team": str(team.get("name", "")),
-                        "wins": int(team_record.get("wins", 0)),
-                        "losses": int(team_record.get("losses", 0)),
+                        "wins": team_record.get("wins"),
+                        "losses": team_record.get("losses"),
                         "pct": str(team_record.get("winningPercentage", "")),
-                        "games_back": str(team_record.get("gamesBack", "")),
+                        "games_back": team_record.get("divisionGamesBack", team_record.get("gamesBack")),
+                        "wild_card_games_back": team_record.get("wildCardGamesBack"),
                         "division_rank": str(team_record.get("divisionRank", "")),
                         "league_rank": str(team_record.get("leagueRank", "")),
-                        "wild_card_rank": str(team_record.get("wildCardRank", "")),
+                        "wild_card_rank": str(team_record.get("wildCardRank") or ""),
                         "division": str(division.get("name", "")),
                         "league": str(league.get("name", "")),
                     }

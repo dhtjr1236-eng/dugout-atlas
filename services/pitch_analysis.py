@@ -5,7 +5,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from services.statcast_service import SWING_DESCRIPTIONS, WHIFF_DESCRIPTIONS
+from services.statcast_service import SWING_DESCRIPTIONS, WHIFF_DESCRIPTIONS, regular_pitches
 
 
 def analyze_pitches(frame: pd.DataFrame, player_id: int, season: int) -> dict[str, Any]:
@@ -14,14 +14,13 @@ def analyze_pitches(frame: pd.DataFrame, player_id: int, season: int) -> dict[st
                                  profile=[], matchup={}, quality={}, total=0)
     if frame is None or frame.empty:
         return result
-    if 'pitcher' not in frame or not pd.to_numeric(frame.pitcher, errors='coerce').eq(player_id).all():
+    if 'pitcher' not in frame or not pd.to_numeric(frame.pitcher, errors='coerce').eq(player_id).any():
         raise ValueError('Pitcher identity could not be verified')
     required = {'pitch_type', 'game_date', 'game_type'}
     if not required.issubset(frame.columns):
         result.update(status='unverified', reason='Identity/date/game type fields missing')
         return result
-    dates = pd.to_datetime(frame.game_date, errors='coerce')
-    work = frame.loc[dates.dt.year.eq(season) & frame.game_type.eq('R')].copy().reset_index(drop=True)
+    work = regular_pitches(frame, player_id, season)
     result['total'] = len(work)
     if work.empty:
         return result

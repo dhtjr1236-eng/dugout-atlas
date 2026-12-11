@@ -27,6 +27,7 @@ class PackagingSmoke:
         preferences.store = lambda: QSettings(str(self.runtime / 'preferences.ini'), QSettings.Format.IniFormat)
         settings = preferences.store()
         settings.setValue('preferences/data_root', str(self.runtime / 'Dugout Atlas'))
+        settings.setValue('preferences/reduce_motion', True)
         settings.sync()
 
     def check(self, app, window, controller, db):
@@ -42,7 +43,9 @@ class PackagingSmoke:
             from charts import ModernSplineChart
             from ui.components import StatCard, BaseballDiamondWidget
             result['version'] = SETTINGS.app_version
-            for name in ('config/translations.json', 'config/theme.qss', 'config/brand_logo.png', 'database/schema.sql'):
+            assert result['version'] == app.applicationVersion()
+            assert window.windowTitle().endswith(f"v{result['version']}")
+            for name in ('config/translations.json', 'config/theme.qss', 'config/brand_logo.png', 'config/player_names_verified.json', 'database/schema.sql'):
                 assert resource_path(name).is_file(), name
             assert DB_PATH.resolve().is_relative_to(self.runtime.resolve()), str(DB_PATH)
             with db.connection() as connection:
@@ -53,6 +56,35 @@ class PackagingSmoke:
                 window.theme_manager.apply(theme, animate=False)
                 app.processEvents()
             result['checks'].append('light/dark neon theme')
+            window.tabs.setCurrentWidget(window.game_view)
+            assert window.game_view.objectName() == 'gamedayPage'
+            assert 'QWidget#gamedayPage QLabel' in app.styleSheet()
+            app.processEvents()
+            if not window.grab().save(str(self.report.with_name('gameday.png'))):
+                raise RuntimeError('Could not capture Gameday')
+            result['checks'].append('scoped Gameday card surfaces')
+
+            player = window.player_view
+            window.show_player_loading(100001)
+            window.show_player(PlayerBundle(PlayerProfile(100001, 'Packaging Test Pitcher', position='SP'),
+                                            fangraphs={'fWAR': 0.0}, bref={'bWAR': -0.75}))
+            app.processEvents()
+            assert player.pitch_analysis.isVisible() and player.pitch_analysis.canvas.isHidden()
+            card = player.war_card
+            toggle = card.title_label
+            assert toggle.isVisible() and toggle.isEnabled()
+            assert toggle.text() == 'fWAR' and float(card.value_label.text()) == 0
+            toggle.click()
+            assert toggle.text() == 'bWAR' and float(card.value_label.text()) == -0.75
+            assert card.provider_label.text() == 'Baseball-Reference'
+            app.processEvents()
+            if not window.grab().save(str(self.report.with_name('player-bwar.png'))):
+                raise RuntimeError('Could not capture the bWAR view')
+            toggle.click()
+            assert toggle.text() == 'fWAR' and float(card.value_label.text()) == 0
+            assert card.provider_label.text() == 'FanGraphs'
+            result['checks'].append('compact pitcher analysis and bidirectional WAR display')
+
             chart = ModernSplineChart()
             chart.plot_trend([1, 2, 3, 4], [.7, .8, .75, .9], 'OPS')
             chart.fig.savefig(self.report.with_name('spline.png'))

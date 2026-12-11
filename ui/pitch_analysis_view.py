@@ -3,13 +3,14 @@ from __future__ import annotations
 
 from typing import Any
 from config.i18n import tr
+from ui.widgets.player_presentation import ActivePageTabs, fit_table
 from config.theme_tokens import chart_colors
 from matplotlib.figure import Figure
 from matplotlib.font_manager import FontProperties, fontManager
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
 from PyQt6.QtCore import pyqtSignal
 from PyQt6.QtWidgets import (
-    QWidget, QVBoxLayout, QPushButton, QLabel, QTabWidget, QComboBox,
+    QWidget, QVBoxLayout, QPushButton, QLabel, QComboBox,
     QTableWidget, QTableWidgetItem, QGroupBox, QSizePolicy,
 )
 
@@ -26,7 +27,7 @@ class PitchAnalysisView(QWidget):
         self.load.clicked.connect(self.requested.emit)
         root.addWidget(self.load)
         self.status = self.label(root)
-        self.tabs = QTabWidget()
+        self.tabs = ActivePageTabs()
         root.addWidget(self.tabs)
         profile = QWidget()
         layout = QVBoxLayout(profile)
@@ -54,7 +55,7 @@ class PitchAnalysisView(QWidget):
         self.detail_help = self.label(details_layout)
         layout.addWidget(self.details)
         self.details.hide()
-        self.details_toggle.toggled.connect(self.details.setVisible)
+        self.details_toggle.toggled.connect(self._details_visibility)
         self.tabs.addTab(profile, tr('Pitch Profile'))
         matchup = QWidget()
         layout = QVBoxLayout(matchup)
@@ -79,6 +80,7 @@ class PitchAnalysisView(QWidget):
         from ui.pitch_change_view import PitchChangeView
         self.change = PitchChangeView()
         self.tabs.addTab(self.change, tr('Change'))
+        self.change.content_changed.connect(self.tabs.fit_page)
         self.metric.currentIndexChanged.connect(self.render)
         self.mode.currentIndexChanged.connect(self.render)
         self.profile_pitch.currentIndexChanged.connect(self.render)
@@ -86,6 +88,32 @@ class PitchAnalysisView(QWidget):
         for combo in (self.metric, self.mode, self.profile_pitch, self.match_choice):
             combo.setMinimumHeight(32)
         self.render()
+
+    def _details_visibility(self, checked):
+        self.details.setVisible(checked and self._state == 'result' and self.profile.rowCount() > 0)
+        self.tabs.fit_page()
+
+    def _visibility(self):
+        ready = self._state == 'result'
+        has_profile = ready and self.profile.rowCount() > 0
+        has_match = ready and self.matchup.rowCount() > 0
+        # Keep the metric/context selectors reachable even if only the other
+        # distribution or split has data. Change is independently queryable.
+        any_profile = ready and bool(self.payload.get('profile'))
+        any_match = ready and any(s.get('rows') for s in self.payload.get('matchup', {}).values())
+        self.metric.setVisible(any_profile)
+        self.mode.setVisible(any_match)
+        self.profile_summary.setVisible(any_profile)
+        self.match_status.setVisible(ready)
+        for w in (self.profile_help, self.canvas):
+            w.setVisible(has_profile and self._has_distribution)
+        for w in (self.profile_pitch, self.profile_sample, self.details_toggle):
+            w.setVisible(has_profile)
+        for w in (self.match_choice, self.match_summary, self.match_sample,
+                  self.match_canvas, self.matchup, self.match_help):
+            w.setVisible(has_match)
+        self._details_visibility(self.details_toggle.isChecked())
+        self.tabs.fit_page()
 
     @staticmethod
     def label(layout: QVBoxLayout) -> QLabel:
@@ -120,11 +148,13 @@ class PitchAnalysisView(QWidget):
         self.load.setEnabled(False)
         self._state = 'loading'
         self.refresh_status()
+        self._visibility()
 
     def failed(self) -> None:
         self.load.setEnabled(True)
         self._state = 'failed'
         self.refresh_status()
+        self._visibility()
 
     def set_result(self, payload: dict[str, Any]) -> None:
         self.payload = payload
@@ -198,7 +228,8 @@ class PitchAnalysisView(QWidget):
         ax, colors = self.axes(self.figure)
         valid = [r for r in rows if r['n']]
         # Existing stored quartiles and percentiles are used directly, without recomputation.
-        self.canvas.setMinimumHeight(max(300, 60 * len(valid)))
+        self._has_distribution = bool(valid)
+        self.canvas.setFixedHeight(max(300, 54 * len(valid)))
         stats = [dict(label=f"{r['pitch']}  N={r['n']}", med=r['median'], q1=r['q1'], q3=r['q3'],
                       whislo=r['p10'], whishi=r['p90'], fliers=[]) for r in valid]
         if stats:
@@ -258,6 +289,10 @@ class PitchAnalysisView(QWidget):
             self.match_sample.setText(tr('Unverified'))
         ax.set_xlabel('%', color=colors['text'])
         self.match_figure.subplots_adjust(left=.15, right=.97, bottom=.25, top=.93)
+        self.match_canvas.setFixedHeight(168)
+        fit_table(self.profile, 210)
+        fit_table(self.matchup, 270)
+        self._visibility()
         self.match_canvas.draw_idle()
 
 # Dugout Atlas

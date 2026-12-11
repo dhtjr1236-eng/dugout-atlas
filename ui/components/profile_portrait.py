@@ -13,30 +13,41 @@ class ProfilePortrait(QWidget):
         self.number = '—'
         self.player_id = None
         self.photo = QPixmap()
-        self.setAccessibleName(tr('Player profile placeholder'))
+        self.source = 'mlb'
+        self.retranslate()
 
     def set_profile(self, profile):
         if self.player_id != profile.id:
-            self.photo = QPixmap()
+            self.clear_photo()
         self.player_id = profile.id
         self.number = str(profile.primary_number or '—')
         self.update()
 
     def clear_photo(self):
         self.photo = QPixmap()
-        self.setAccessibleName(tr('Player profile placeholder'))
-        self.setToolTip('')
+        self.retranslate()
         self.update()
 
-    def set_photo(self, player_id, data):
+    def set_photo(self, player_id, data, *, source='mlb'):
         if self.player_id != player_id or not data:
             return
         photo = QPixmap()
         if photo.loadFromData(data):
             self.photo = photo
-            self.setAccessibleName(tr('MLB player portrait'))
-            self.setToolTip(tr('MLB official portrait · current image, not season-specific'))
+            self.source = source
+            self.retranslate()
             self.update()
+
+    def retranslate(self):
+        if self.photo.isNull():
+            self.setAccessibleName(tr('Player profile placeholder'))
+            self.setToolTip('')
+        elif self.source == 'saved':
+            self.setAccessibleName(tr('Saved player photo'))
+            self.setToolTip(tr('Saved player photo · may not be current'))
+        else:
+            self.setAccessibleName(tr('MLB player portrait'))
+            self.setToolTip(tr('MLB source · cached photo may not be current'))
 
     def refresh_theme_style(self):
         self.update()
