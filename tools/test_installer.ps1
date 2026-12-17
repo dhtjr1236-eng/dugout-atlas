@@ -11,7 +11,7 @@ $InstallDir = [IO.Path]::GetFullPath((Join-Path $Validation '설치 확인/Dugou
 $AppKey = 'HKCU:/Software/Microsoft/Windows/CurrentVersion/Uninstall/{4170AF12-1FF4-4BAA-A9C7-9D49359BB183}_is1'
 if (Test-Path $AppKey) {
     $Existing = (Get-ItemProperty $AppKey).InstallLocation
-    if (-not $Existing -or -not ([IO.Path]::GetFullPath($Existing).StartsWith([IO.Path]::GetFullPath($Validation), [StringComparison]::OrdinalIgnoreCase))) {
+    if (-not $Existing -or [IO.Path]::GetFullPath($Existing).TrimEnd('\') -ne $InstallDir) {
         throw 'A real Dugout Atlas installation exists. Use a clean Windows test account.'
     }
 }
@@ -35,6 +35,9 @@ $Report = Join-Path $Validation 'installed/report.json'
 Run-Checked $Exe @('--self-test', ('"' + $Report + '"'))
 $Smoke = Get-Content -LiteralPath $Report -Raw | ConvertFrom-Json
 if (-not $Smoke.ok -or -not $Smoke.frozen) { throw 'Installed application self-test failed' }
+if ($Smoke.version -ne (Get-Item -LiteralPath $Installer).VersionInfo.ProductVersion) {
+    throw 'Installed runtime version differs from the installer'
+}
 $UserData = Join-Path $Validation 'installed/isolated-runtime/Dugout Atlas/data'
 $Sentinel = Join-Path $UserData 'favorites.json'
 [IO.File]::WriteAllText($Sentinel, '{"installer_validation":true}')

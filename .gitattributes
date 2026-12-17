@@ -1,2 +1,5 @@
-/install.bat text eol=crlf
-/verify.bat text eol=crlf
+* text=auto eol=lf
+*.bat text eol=crlf
+*.png binary
+*.gif binary
+*.ico binary

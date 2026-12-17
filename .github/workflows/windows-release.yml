@@ -3,6 +3,7 @@ name: Windows release
 on:
   workflow_dispatch:
   push:
+    branches: ['release/**']
     tags: ['v2.0']
 
 permissions:
@@ -34,7 +35,11 @@ jobs:
           # Only this dedicated runtime/build environment feeds PyInstaller and notices.
           python -m venv .venv
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          .\.venv\Scripts\python.exe -m pip install --upgrade pip -c constraints-release.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           .\.venv\Scripts\python.exe -m pip install -r requirements.txt -c constraints-release.txt -r requirements-build.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          .\.venv\Scripts\python.exe -m pip check
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           choco upgrade innosetup --version=6.7.3 --allow-downgrade -y --no-progress
       - name: Verify the source and audit the build environment
@@ -85,7 +90,7 @@ jobs:
         with:
           name: dugout-atlas-windows-v2.0
           path: release
-      - name: Publish verified files for this commit
+      - name: Draft release with verified files for this commit
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -98,5 +103,5 @@ jobs:
             release/DugoutAtlas-v2.0-Setup.exe \
             release/DugoutAtlas-v2.0-source.zip \
             release/DugoutAtlas-v2.0-SHA256SUMS.txt \
-            --verify-tag --latest --title "Dugout Atlas v2.0" \
+            --verify-tag --draft --title "Dugout Atlas v2.0" \
             --notes-file docs/PATCH_v2.0.md

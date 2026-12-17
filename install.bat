@@ -3,20 +3,20 @@ setlocal
 cd /d "%~dp0"
 
 echo [Dugout Atlas] Creating Python virtual environment...
-py -3.12 -m venv .venv 2>nul
+py -3.13 -m venv .venv 2>nul
 if errorlevel 1 (
-    echo Python 3.12 launcher not found. Trying default python...
+    echo Python 3.13 launcher not found. Trying default python...
     python -m venv .venv
 )
 if errorlevel 1 (
-    echo Failed to create virtual environment. Install Python 3.12+ from python.org.
+    echo Failed to create virtual environment. Install Python 3.13+ from python.org.
     pause
     exit /b 1
 )
 
 call .venv\Scripts\activate.bat
 if errorlevel 1 goto :error
-python -m pip install --upgrade pip setuptools wheel
+python -m pip install --upgrade pip -c constraints-release.txt
 if errorlevel 1 goto :error
 
 python -m pip install -r requirements-test.txt -c constraints-release.txt

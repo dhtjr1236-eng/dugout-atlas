@@ -1,22 +1,23 @@
-# Dugout Atlas v2.0
+# Dugout Atlas 2.0
 
-## 경기와 선수 탐색
+## Follow a player from the box score
 
-- 첫 탭은 홈입니다. 날짜 양쪽 화살표로 하루씩 이동하고, **오늘**로 돌아옵니다.
-- 경기 목록에서 원정팀이 위, 홈팀이 아래입니다. 아직 없는 점수는 대시로 표시하고 실제 0점은 그대로 둡니다. 경기를 더블클릭하거나 선택 후 Enter를 누르면 경기 탭이 열립니다.
-- `Ctrl+K`는 상단 선수 검색으로 이동합니다. `F5`는 기존 새로고침 버튼과 같은 동작입니다. **데이터 출처**에서 B-Ref WAR 파일을 내려받거나 가져옵니다.
-- 일반 데이터 요청 중에는 왼쪽 상단 앱 마크가 작은 야구 모자를 쓴 캐릭터로 바뀝니다. 마우스를 올리면 진행 중인 요청 수가 보입니다. 사진 다운로드는 제외합니다.
-- 설정의 **화면 효과 줄이기**는 캐릭터를 정지 상태로 보여 주고, 탭과 접이식 영역을 즉시 전환합니다.
+Open a game from Home with Enter or a double-click. The date controls step through the schedule one day at a time. Away and home scores stay aligned, including a real zero. When the game ends, home runs, walks, strikeouts and steals take the place of the live count. Open a player from that game to inspect the season in which it was played.
 
-## 경기부터 선수 비교까지
+## Compare like with like
 
-- 홈에서 선택한 날짜의 경기 화면으로 바로 이동합니다. 경기 종료 후에는 볼카운트 대신 두 팀의 홈런, 볼넷, 삼진, 도루를 표시합니다. 투타 기록과 승패·세이브 투수도 여기서 확인할 수 있습니다.
-- **데이터 출처**를 펼치면 선택한 선수와 시즌에 맞춰 MLB.com 기본 기록, Baseball Savant의 예상 성적과 헛스윙률, FanGraphs의 fWAR, Baseball-Reference의 bWAR를 나란히 볼 수 있습니다. 출처 이름을 누르면 해당 사이트가 열립니다. 표본 수는 해당 지표에만 적용되며 기록일은 앱에 저장된 날짜(UTC)입니다.
-- 선수 화면에서 출처별 상세 기록을 전환하고, 비교 화면에서는 같은 출처로 좁혀 볼 수 있습니다. 두 WAR는 산정 방식이 달라 합산하지 않습니다. 없는 값은 다른 출처로 대신 채우지 않습니다.
-- 순위표를 정렬해도 팀의 고유 번호로 선택을 유지합니다. 시즌을 바꾸면 이전 시즌의 늦은 응답을 새 순위표에 표시하지 않습니다.
+Open **Data Sources** to see which player, season and role each number describes. The player record now groups details by provider. The comparison screen can narrow the view to one provider. For two-way players with both records, switch between batting and pitching without combining their WAR values.
 
-## 타자 분석
+The existing fWAR/bWAR switch still works. If Baseball-Reference is unavailable, the app leaves its values missing. Import a permitted daily WAR file from the same panel.
 
-타자의 정규시즌 배트 스피드(mph), 스윙 궤적 길이(ft), 경쟁 스윙 수를 확인하세요. 세부 지표를 펼치면 빠른 스윙 비율, 스윙당·컨택당 정타율, 스윙당 블라스트율을 구분해 볼 수 있습니다. 표본이 없거나 지원하지 않는 시즌은 0으로 채우지 않습니다. [Baseball Savant 원본 필드와 단위](BAT_TRACKING.md)
+## Look inside a swing
 
-기존 설정과 사용자 데이터를 그대로 사용합니다. 화면 버전 선택은 없으며, 밝은·어두운 테마와 강조색, 한국어·영어·일본어는 유지됩니다.
+Bat Tracking adds regular-season bat speed, swing length and competitive swing count. Expand the panel to see fast swings, squared-up contact per swing and per contact, and blasts per swing. Coverage varies by season and player. The panel stays unavailable for unsupported seasons.
+
+## Navigation and saved data
+
+Use **Ctrl+K** to jump to search and **F5** to refresh. Sorting standings keeps the selected team by ID. Changing seasons discards late results for the previous selection. Reduced motion stops the request indicator animation and skips transitions.
+
+Close the app and back up your data before updating. The Windows installer and source checkout keep separate default data folders. The installation does not migrate a source checkout automatically. Use the installer, source ZIP and SHA256SUMS from the same release.
+
+The source ZIP includes installation and backup steps in `docs/USER_GUIDE.md` and the field definitions in `docs/BAT_TRACKING.md`.

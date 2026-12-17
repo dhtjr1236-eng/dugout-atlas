@@ -37,7 +37,7 @@ v1.30은 외부 데이터를 불러오거나 로컬 WAR 파일을 가져올 때�
 .\.venv\Scripts\python.exe -m pytest -q
 ```
 
-보안 검사 명령과 CI 설정은 [워크플로](../.github/workflows/ci.yml)에 있습니다.
+보안 검사 명령과 CI 설정은 [워크플로](../../.github/workflows/ci.yml)에 있습니다.
 
 ## 적용 범위와 제한
 

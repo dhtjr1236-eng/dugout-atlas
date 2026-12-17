@@ -18,6 +18,8 @@ if (-not $SkipAppBuild) {
 }
 $Payload = Join-Path $Root "dist/v$Version/DugoutAtlas"
 if (-not (Test-Path (Join-Path $Payload 'DugoutAtlas.exe'))) { throw 'Missing app payload' }
+$AppInfo = (Get-Item -LiteralPath (Join-Path $Payload 'DugoutAtlas.exe')).VersionInfo
+if ($AppInfo.ProductVersion -ne $Version) { throw 'Application version differs from pyproject.toml' }
 $Release = Join-Path $Root 'release'
 New-Item -ItemType Directory -Path $Release -Force | Out-Null
 $Size = (Get-ChildItem -LiteralPath $Payload -Recurse -File | Measure-Object Length -Sum).Sum
@@ -32,6 +34,7 @@ $Lines = @(
 & $Iscc (Join-Path $Root 'tools/installer/installer/dugout.iss')
 if ($LASTEXITCODE -ne 0) { throw 'Installer compilation failed' }
 $Setup = Get-Item (Join-Path $Release "DugoutAtlas-v$Version-Setup.exe")
+if ($Setup.VersionInfo.ProductVersion -ne $Version) { throw 'Installer version differs from pyproject.toml' }
 if ($Setup.Length -ge 2GB) { throw 'Installer exceeds GitHub Release asset limit' }
 & $Python (Join-Path $Root 'tools/installer/make_source_archive.py')
 if ($LASTEXITCODE -ne 0) { throw 'Source archive creation failed' }

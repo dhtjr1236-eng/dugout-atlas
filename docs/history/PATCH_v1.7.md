@@ -21,7 +21,7 @@
 
 기존 폴더와 별도 데이터 위치를 백업한 후 현재 main 소스로 업데이트합니다. 기존 가상환경에서는 run.bat, 새 환경에서는 install.bat 후 run.bat을 실행합니다. 기존 유지보수·홈 덮어쓰기 ZIP은 v1.61 표시의 당시 작업본이므로 v1.7 위에 다시 적용하지 않습니다.
 
-[홈 가이드](OFFSEASON_HOME_GUIDE_KO.md) · [사용자 가이드](USER_GUIDE.md) · [패키징 준비 안내](WINDOWS_PACKAGING_GUIDE_KO.md)
+[홈 가이드](OFFSEASON_HOME_GUIDE_KO.md) · [사용자 가이드](../USER_GUIDE.md) · [패키징 준비 안내](../WINDOWS_PACKAGING_GUIDE_KO.md)
 
 ## 배포 한계
 

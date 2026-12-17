@@ -1,91 +1,32 @@
-# Dugout Atlas 사용자 가이드
+# Using Dugout Atlas on Windows
 
-대상: v2.0 소스 및 해당 버전의 로컬 설치판 / Windows 10·11 x64. [새 화면과 배트 트래킹](PATCH_v2.0.md), [변경 내역](../CHANGELOG.md)을 참고하세요.
+[한국어](WINDOWS_PACKAGING_GUIDE_KO.md) · [日本語](GUIDE.ja.md)
 
-## 설치·실행·업데이트
+## Install or update
 
-### v2.0 로컬 설치판
+1. Open the [latest published release](https://github.com/dhtjr1236-eng/dugout-atlas/releases/latest). Choose the x64 Setup executable and its matching SHA256SUMS file. The installer includes Python. GitHub’s automatic source archives are for developers.
+2. In PowerShell, run `Get-FileHash -Algorithm SHA256 .\DugoutAtlas-v2.0-Setup.exe` with the version you downloaded. Compare the full hash against the installer line. Stop if it differs. A checksum alone cannot authenticate a publisher.
+3. Close all running copies. Back up the data folder before updating. Select the existing installation directory for an update. The default is `%LOCALAPPDATA%\Programs\Dugout Atlas`.
+4. Start the app. On a new profile, open **설정** at the upper right, select your language, save and restart. Settings also includes theme, accent, reduced motion and refresh controls.
 
-1. `DugoutAtlas-v2.0-Setup.exe`가 있다면 실행하세요. [공개 릴리스](https://github.com/dhtjr1236-eng/dugout-atlas/releases)는 이 소스와 버전이 다를 수 있습니다.
-2. 설치 마법사를 마친 뒤 완료 화면이나 시작 메뉴에서 Dugout Atlas를 실행합니다. Python이나 `install.bat`은 필요 없습니다.
-3. 업데이트할 때는 앱을 종료한 뒤 새 버전 설치 파일을 실행합니다. 프로그램과 사용자 데이터는 별도 위치에 저장됩니다.
+## Follow a game
 
-### 소스에서 실행하는 경우
+Choose a date with the arrows or calendar. The visitor appears first. A dash indicates a missing score. Double-click a game or select it and press Enter. Gameday includes the line score, batting and pitching tables, plays and scoring plays. After the game, the top panel shows home runs, walks, strikeouts and steals. Opening a player here carries over the game season.
 
-v2.0은 Python 3.12 이상을 설치하고 현재 소스 전체를 같은 폴더에 둔 뒤, `install.bat`, `run.bat` 순서로 실행합니다. `main.py`나 `config/paths.py`만 따로 옮기지 마세요.
+Use **Ctrl+K** to search in English, Korean or Japanese. Check the team and position, then use the arrows and Enter. Check the season beside the profile before reading the cards. The profile may contain current biographical details. The chart season is a separate control. A two-way player can switch roles when the season has both records.
 
-소스 실행 폴더를 바꾸거나 설치판으로 전환하면 기존 DB가 자동으로 복사되지 않습니다. 두 앱을 종료하고 기존·새 데이터 위치를 백업한 뒤 [설치판 데이터 이전 안내](WINDOWS_INSTALLER_BUILD_KO.md#데이터-위치와-기존-소스-실행-사용자)를 확인하세요. 데이터가 안 보인다고 기존 DB를 삭제하거나 빈 DB로 덮어쓰지 마세요.
+## Check a result
 
-## 기본 사용
+Open **Data Sources** to inspect the player ID, season, role, sample and recorded date. A recorded date refers to local retrieval in UTC. Expand **Bat Tracking** for swing and contact denominators. Select the WAR heading to switch between providers. Use one provider across a comparison. An unavailable value is different from zero.
 
-1. 홈에서 분석할 시즌을 선택합니다. 즐겨찾기 선수 또는 분석 바로가기를 누릅니다.
-2. 경기 화면에서는 날짜와 경기를 선택합니다. 타자·투수 이름을 누르면 해당 경기 시즌의 선수 분석으로 이동합니다.
-3. 선수 검색 결과에서 선수를 선택하고 시즌을 확인합니다. 출처 상태와 조회 시각도 함께 확인하세요.
-4. 비교 화면에서 선수를 추가합니다. 심화 비교의 Season Race는 두 선수와 역할을 선택한 뒤 실행합니다.
+If Baseball-Reference declines a request, leave the field unavailable or use **B-Ref downloads** and **Import B-Ref file** with a permitted daily batting or pitching WAR file. Check the file date and role. A local WAR snapshot may lack OPS+ or ERA+. Do not repeatedly retry blocked requests.
 
-[홈 상세 설명](OFFSEASON_HOME_GUIDE_KO.md) · [시즌 레이스 상세 설명](SEASON_RACE_V161_GUIDE_KO.md)
+**F5** invokes Refresh. To refresh one provider, wait for requests to finish and use Settings. Some results are cached only in memory. A cold start needs network access for fresh data.
 
-홈의 기록 수는 로컬 DB 보유 현황입니다. 조회 실패, 자료 없음, 실제 기록 0은 서로 다릅니다. 경기 없는 하루를 시즌 종료로 판단하지 않습니다.
+## Keep your data
 
-## 설정
+The installed app defaults to `%LOCALAPPDATA%\Dugout Atlas`. Source runs default to the project directory and can copy data to another location in Settings. Restart to use the new path. The original remains. The two editions have separate data path preferences.
 
-설정에서 언어(한국어/영어/일본어), 밝은·어두운 테마와 강조색, 글자 크기, 자동갱신 간격, 알림을 바꿀 수 있습니다. 캐시와 데이터 위치 작업은 진행 중인 조회가 끝난 뒤 실행하세요.
+Close the app. Back up `data/` including `favorites.json`, `bref/` and `mlb_advanced_gameday.sqlite3` with any `-wal` and `-shm` sidecars. Keep `config/player_names_override.json`, personal images and exports. Preferences use Qt user settings separately. Restore to an empty destination with the same relative paths and verify favorites and imported records before retiring the original. Never merge live database files.
 
-- **캐시 관리:** 앱 설정에서 삭제하거나 소스별 새로고침을 선택합니다. 사용자 데이터 위치를 인식하는 앱 기능을 사용하세요.
-- **데이터 위치:** 소스 실행은 설정에서 빈 폴더를 선택해 데이터를 복사하고 재시작 후 적용할 수 있습니다. 이전 자료는 남습니다. 설치판은 기본 사용자 폴더를 사용하며 앱에서 데이터 위치를 바꿀 수 없습니다.
-- **진단정보:** 앱·Python·의존성 및 소스 상태 확인에 사용합니다.
-
-`clear_cache.bat`은 이제 설정 화면 이용 방법만 안내합니다. DB를 직접 삭제하지 않습니다. `cache/`와 `database/` 폴더에는 Python 코드가 있으므로 통째로 지우지 마세요.
-
-## 실제 저장 위치
-
-| 항목 | Windows 설치판 | Windows 소스 실행 |
-| --- | --- | --- |
-| 프로그램 기본 위치 | `%LOCALAPPDATA%\Programs\Dugout Atlas` | 압축을 푼 프로젝트 폴더 |
-| 데이터 루트 | `%LOCALAPPDATA%\Dugout Atlas` | 사용자 지정 폴더, 미지정 시 프로젝트 폴더 |
-| DB | 데이터 루트의 `data/mlb_advanced_gameday.sqlite3` | 왼쪽과 동일한 상대 경로 |
-| 다운로드 캐시·사진 | 데이터 루트의 `cache/` | 왼쪽과 동일한 상대 경로 |
-| 로그 | 데이터 루트의 `logs/dugout_atlas.log` | 왼쪽과 동일한 상대 경로 |
-
-선수 이름은 현재 데이터 루트의 `config/player_names_override.json`에서, 기본 내보내기 폴더는 같은 루트의 `exports/`에서 찾을 수 있습니다. 새 위치에 이름 파일이 없으면 기존 사용자 폴더의 파일도 확인합니다. 일반 설정은 기존 Windows QSettings를 유지합니다.
-
-## 투타겸업 선수
-
-선수 화면에서 시즌을 고릅니다. 타격과 투구 기록이 모두 있는 시즌은 타격 기록으로 시작하며 이름 아래의 역할 선택기로 투구 기록과 전환할 수 있습니다. 화면의 WAR는 선택한 역할의 값이며 두 역할을 합치지 않습니다.
-
-## 선수 이름 수정
-
-기본 이름은 `config/player_names_seed.json`에 있습니다. 사용자 변경은 위 override 경로에 UTF-8 JSON으로 저장하면 업데이트 시 기본 파일과 분리해 관리할 수 있습니다.
-
-```json
-{
-  "players": [
-    {"en": "Shohei Ohtani", "ko": "오타니 쇼헤이", "ja": "大谷翔平"}
-  ]
-}
-```
-
-`en`은 기본 선수 이름과 대응하는 영문 이름입니다. `ko`, `ja`에는 원하는 표시명을 적습니다. 수정 후 앱을 재시작하세요. override가 없으면 기본 이름을 사용하고, JSON이나 구조가 잘못되면 경고 로그를 남기고 기본값으로 돌아갑니다. 이름은 표시용이며 통계 조회의 선수 ID를 바꾸지 않습니다.
-
-## Baseball-Reference 자료 가져오기
-
-1. 상단 **데이터 출처**를 펼친 뒤 **B-Ref 다운로드**로 공식 데이터 디렉터리를 엽니다.
-2. 공식 WAR ZIP 또는 TXT/CSV를 다운로드합니다.
-3. **B-Ref 파일 가져오기**에서 파일을 선택합니다.
-
-가져온 자료는 데이터 루트의 `data/bref/`에 저장되며 우선 사용됩니다. 파일에 없는 OPS+/ERA+는 비워 둡니다. 자동 요청이 403/429로 거절되면 반복 요청을 제한합니다. fWAR를 bWAR로 바꾸어 표시하지 않습니다.
-
-## 문제 해결
-
-| 증상 | 먼저 확인할 내용 |
-| --- | --- |
-| PyQt6 등 모듈을 찾지 못함 | 소스 실행에만 해당: `install.bat` 실행 여부와 `run.bat`이 같은 가상환경을 사용하는지 확인 |
-| 경기 목록이 비어 있음 | 선택 날짜, 조회 상태, 인터넷 연결 |
-| 특정 출처만 비어 있음 | 선수·시즌, 출처 상태, 제공처 접근 제한 또는 자료 누락 |
-| 예전 기록처럼 보임 | 출처별 새로고침 사용, 제공처 자체 갱신 시점 |
-| 최초 조회가 오래 걸림 | 시즌 데이터 수집 대기; 레이스는 월간부터 시작 |
-| 이전 DB가 안 보임 | 설정된 데이터 위치와 이전 실행 폴더 비교; 초기화하지 말 것 |
-
-설치판과 소스 실행 모두 앱 설정의 진단정보와 데이터 루트의 로그를 확인할 수 있습니다. 소스 실행에서는 `run_debug.bat`으로 콘솔 메시지를 확인할 수 있고, `diagnose_sources.bat`은 실제 외부 조회를 수행할 수 있습니다. 개인정보와 개인 경로를 확인한 뒤 로그를 공유하세요.
-
-개발 검증은 `verify.bat` 또는 프로젝트 가상환경의 `python -m pytest -q`로 수행합니다. 자세한 코드 구조와 수정 원칙은 [ARCHITECTURE](../ARCHITECTURE.md)를 참고하세요.
+If the app reports a damaged cache, preserve the original and recovery files before investigating. Use Settings for cache cleanup. Deleting the source checkout’s `cache/` directory also removes Python code. Review logs and diagnostics for personal information before sharing.

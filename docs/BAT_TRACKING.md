@@ -1,35 +1,19 @@
-# Bat Tracking in Dugout Atlas 2.0
+# Reading the Bat Tracking panel
 
-The player screen reads official Baseball Savant regular-season hitter aggregates from
-[Bat Tracking Leaderboard](https://baseballsavant.mlb.com/leaderboard/bat-tracking);
-the app requests a single selected season from the same page's CSV export.
-The regular-season filter is `R`; minimum swings is 1 so non-qualified players can
-appear. Always compare the sample count when interpreting small samples.
-Statcast bat tracking begins in the second half of 2023.
+[BatTrackingService](../services/bat_tracking_service.py) requests the [Baseball Savant leaderboard](https://baseballsavant.mlb.com/leaderboard/bat-tracking) CSV with equal start and end seasons, `type=batter`, `gameType=R` and `minSwings=1`. The app skips seasons before 2023. A row does not imply a full season of coverage or qualification for a leaderboard.
 
-| Display | Savant CSV | Units / denominator |
+| Panel | CSV field | Display |
 | --- | --- | --- |
-| Bat Speed | `avg_bat_speed` | mph, official competitive-swing average |
-| Swing Length | `swing_length` | feet, official competitive-swing average |
-| Fast Swing Rate | `hard_swing_rate` | %, 75 mph or faster per Savant |
-| Squared-Up / Swing | `squared_up_per_swing` | %, per swing |
-| Squared-Up / Contact | `squared_up_per_bat_contact` | %, per contact |
-| Blast Rate | `blast_per_swing` | %, per swing |
-| Competitive Swings | `swings_competitive` | count |
+| Bat speed | `avg_bat_speed` | mph |
+| Swing length | `swing_length` | feet |
+| Competitive swings | `swings_competitive` | count |
+| Fast swings | `hard_swing_rate` | % |
+| Squared up per swing | `squared_up_per_swing` | % of swings |
+| Squared up per contact | `squared_up_per_bat_contact` | % of contacts |
+| Blasts per swing | `blast_per_swing` | % of swings |
 
-Rows are selected by MLBAM ID, never by player name. Only the rate units are
-converted (fraction to percentage points). Missing, invalid, ambiguous duplicate,
-and untracked records are never substituted with zero. There are no inferred
-measurements, unofficial leaderboards, or swing-length rankings. Attack angles
-are not available in this CSV and are not approximated.
+The provider supplies these aggregates. The app converts fractions in [0, 1] to percentage points. Speed and length must be positive, counts must be nonnegative integers, and every value must be finite. The parser drops ambiguous duplicate IDs. A missing ID, empty record or invalid header cannot produce an invented zero.
 
-The lookup runs on the existing Qt worker after the main player profile
-appears. Per-season requests share the existing in-process Savant provider cache
-and refresh boundary; switching players or seasons does not publish stale
-responses. This feature does not change the SQLite schema or cache files.
+The controller requests the panel separately after loading a profile. Players share a season response in the in-process Savant cache. The panel checks the active request and provider generation before display. A failed refresh is distinct from a season with no row.
 
-Live source check: MLBAM 660271 (Shohei Ohtani) returned 74.69493026 mph,
-7.885357873 ft and 1,039 competitive swings for 2026; 2022 correctly had no supported
-data. This is a source snapshot, not a hardcoded display or a guaranteed
-current value. Offline use can show cached data only while that cache is fresh
-in the same process.
+Compare the competitive swing count to the [pitch-based Whiff% sample](ANALYSIS.md) only after checking their definitions. The app does not derive one from the other.
