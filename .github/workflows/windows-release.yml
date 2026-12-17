@@ -66,6 +66,14 @@ jobs:
           $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
           ./tools/build_setup.ps1 -Python (Resolve-Path ".venv/Scripts/python.exe").Path -Iscc $iscc
           ./tools/test_installer.ps1 -Installer (Resolve-Path "release/DugoutAtlas-v$version-Setup.exe")
+      - name: Upgrade the published v1.95 installer with disposable data
+        shell: pwsh
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          $old = Join-Path $env:RUNNER_TEMP 'DugoutAtlas-v1.95-Setup.exe'
+          Invoke-WebRequest 'https://github.com/dhtjr1236-eng/dugout-atlas/releases/download/v1.95/DugoutAtlas-v1.95-Setup.exe' -OutFile $old
+          ./tools/test_installer.ps1 -PreviousInstaller $old
       - uses: actions/upload-artifact@v4
         with:
           name: dugout-atlas-windows-v2.0

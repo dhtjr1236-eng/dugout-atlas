@@ -29,7 +29,7 @@ py -3.13 -m venv .venv
 
 PyInstaller collects the application, resources and notices into a versioned directory. Inno Setup packages that directory. The source builder checks its allowlist against the commit and records the checked-out file hashes. Compare both release artifacts with the SHA256SUMS file. The source ZIP includes a source manifest and a build dependency inventory.
 
-Use `.\tools\test_installer.ps1` on a disposable Windows account without an existing installation. It installs to a path containing Korean characters and spaces, starts the frozen self-test without Python on PATH, reinstalls the same version and checks that the isolated database and favorites survive reinstall and uninstall. Test an upgrade from the previous public installer separately with disposable data.
+Use `.\tools\test_installer.ps1` on a disposable Windows account without an existing installation. It installs to a path containing Korean characters and spaces, starts the frozen self-test without Python on PATH, reinstalls the same version and checks that the isolated database and favorites survive reinstall and uninstall. The next Windows step supplies the published v1.95 installer via `-PreviousInstaller`. The script checks its SHA-256 before execution and runs the new app on the same isolated profile.
 
 ## Publication
 
