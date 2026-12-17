@@ -29,6 +29,7 @@ def test_user_root(monkeypatch, tmp_path):
 
 
 def test_fallback(monkeypatch, tmp_path):
+    monkeypatch.setattr(sys, "platform", "win32")
     monkeypatch.delenv('LOCALAPPDATA', raising=False)
     monkeypatch.setattr(Path, 'home', classmethod(lambda cls: tmp_path))
     assert paths.user_data_dir() == tmp_path / 'AppData/Local/Dugout Atlas'
@@ -44,6 +45,7 @@ def test_escape_rejected(monkeypatch, tmp_path, part):
 def test_symlink_escape(monkeypatch, tmp_path):
     monkeypatch.setenv('LOCALAPPDATA', str(tmp_path / 'local'))
     root = paths.user_data_dir()
+    monkeypatch.setattr('config.settings.RUNTIME_ROOT', root)
     outside = tmp_path / 'outside'
     outside.mkdir()
     try:
@@ -56,13 +58,29 @@ def test_symlink_escape(monkeypatch, tmp_path):
 
 def test_directories_and_lazy_path(monkeypatch, tmp_path):
     monkeypatch.setenv('LOCALAPPDATA', str(tmp_path / 'local'))
+    monkeypatch.setattr('config.settings.RUNTIME_ROOT', tmp_path / 'local/Dugout Atlas')
     target = paths.data_path('config', 'preferences.ini', create_parent=False)
     assert not target.parent.exists()
-    for helper, name in [(paths.cache_dir, 'cache'), (paths.database_dir, 'database'), (paths.logs_dir, 'logs'), (paths.exports_dir, 'exports')]:
+    for helper, name in [(paths.cache_dir, 'cache'), (paths.database_dir, 'data'), (paths.logs_dir, 'logs'), (paths.exports_dir, 'exports')]:
         result = helper()
         assert result == tmp_path / 'local/Dugout Atlas' / name
         assert result.is_dir()
     assert paths.data_path('config', 'preferences.ini').parent.is_dir()
+
+
+def test_installed_root_does_not_reuse_source_settings(tmp_path, monkeypatch):
+    pytest.importorskip("PyQt6.QtCore")
+    from config import preferences
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "local"))
+    monkeypatch.setattr(sys, "frozen", False, raising=False)
+    preferences.save_preferences({"data_root": str(tmp_path / "source")})
+    assert paths.runtime_root() == tmp_path / "source"
+    monkeypatch.setattr(sys, "frozen", True)
+    assert paths.runtime_root() == tmp_path / "local/Dugout Atlas"
+    preferences.save_preferences({"data_root": str(tmp_path / "installed")})
+    assert paths.runtime_root() == tmp_path / "installed"
+    monkeypatch.setattr(sys, "frozen", False)
+    assert paths.runtime_root() == tmp_path / "source"
 
 
 def test_database_creates_parent(tmp_path):

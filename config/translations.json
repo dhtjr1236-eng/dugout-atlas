@@ -440,6 +440,11 @@
     "ja": "WAR / wRC+推移のシーズンを選択"
   },
   {
+    "en": "Select season for WAR / wRC+ and Statcast charts",
+    "ko": "WAR / wRC+ 및 Statcast 그래프의 시즌 선택",
+    "ja": "WAR / wRC+とStatcastグラフのシーズンを選択"
+  },
+  {
     "en": "Daily · recent 14 games",
     "ko": "일별 · 최근 14경기",
     "ja": "日別・直近14試合"
@@ -483,6 +488,61 @@
     "en": "Compare Players",
     "ko": "선수 비교",
     "ja": "選手比較"
+  },
+  {
+    "en": "Find a metric or source",
+    "ko": "지표 또는 출처 검색",
+    "ja": "指標または出典を検索"
+  },
+  {
+    "en": "Shared only",
+    "ko": "공통 지표만",
+    "ja": "共通の指標のみ"
+  },
+  {
+    "en": "Show metrics available for every selected player.",
+    "ko": "선택한 선수 모두에게 값이 있는 지표만 표시합니다.",
+    "ja": "選択した全選手にデータがある指標のみ表示します。"
+  },
+  {
+    "en": "No matching metrics. Try another filter.",
+    "ko": "조건에 맞는 지표가 없습니다. 검색어나 필터를 바꿔 보세요.",
+    "ja": "条件に合う指標がありません。検索語や絞り込みを変更してください。"
+  },
+  {
+    "en": "Shared metrics",
+    "ko": "공통 지표",
+    "ja": "共通の指標"
+  },
+  {
+    "en": "Search teams",
+    "ko": "팀 검색",
+    "ja": "チームを検索"
+  },
+  {
+    "en": "Teams shown",
+    "ko": "표시 팀 수",
+    "ja": "表示チーム数"
+  },
+  {
+    "en": "League Rank",
+    "ko": "리그 순위",
+    "ja": "リーグ順位"
+  },
+  {
+    "en": "No matching teams.",
+    "ko": "검색과 일치하는 팀이 없습니다.",
+    "ja": "該当するチームがありません。"
+  },
+  {
+    "en": "Double-click a team or press Enter for season stats.",
+    "ko": "팀을 더블클릭하거나 Enter를 눌러 시즌 기록을 확인하세요.",
+    "ja": "チームをダブルクリックするか、Enter キーでシーズン成績を表示します。"
+  },
+  {
+    "en": "Sort by column heading. A dash (—) means no data.",
+    "ko": "열 제목을 눌러 정렬하세요. 값이 없으면 —로 표시됩니다.",
+    "ja": "列の見出しで並べ替えます。データがない項目は — で表示します。"
   },
   {
     "en": "Compare 2–4 players by raw metrics, league position and relative strengths.",
@@ -561,7 +621,7 @@
   },
   {
     "en": "Selected-season league distribution · AVG/wRC+: FanGraphs qualified hitters · Sprint Speed/OAA: Baseball Savant",
-    "ko": "선택 시즌 실제 리그 분포 기준 · AVG/wRC+: FanGraphs qualified hitters · Sprint Speed/OAA: Baseball Savant",
+    "ko": "AVG·wRC+는 FanGraphs 규정 타석 타자, 스프린트 속도·OAA는 Baseball Savant 표본과 비교합니다.",
     "ja": "選択シーズンのリーグ分布・AVG/wRC+: FanGraphs規定打席到達者・Sprint Speed/OAA: Baseball Savant"
   },
   {
@@ -2440,14 +2500,14 @@
     "ja": "ネオンHUD"
   },
   {
-    "en": "01 / PLAYER PROFILE",
-    "ko": "01 / 선수 프로필",
-    "ja": "01 / 選手プロフィール"
+    "en": "Player profile",
+    "ko": "선수 프로필",
+    "ja": "選手プロフィール"
   },
   {
-    "en": "02 / PLAYER ANALYSIS",
-    "ko": "02 / 선수 분석",
-    "ja": "02 / 選手分析"
+    "en": "Player analysis",
+    "ko": "선수 분석",
+    "ja": "選手分析"
   },
   {
     "en": "Player profile placeholder",
@@ -2497,5 +2557,46 @@
   {"en": "MLB source · cached photo may not be current", "ko": "MLB 출처 · 저장된 사진은 최신이 아닐 수 있음", "ja": "MLB提供 · キャッシュ済みの写真は最新とは限りません"},
   {"en": "Lookup failed · Retry", "ko": "조회 실패 · 다시 시도", "ja": "取得失敗 · 再試行"},
   {"en": "Previous value", "ko": "이전 값", "ja": "前回の値"},
-  {"en": "Velocity N", "ko": "구속 표본 N", "ja": "球速標本 N"}
+  {"en": "Velocity N", "ko": "구속 표본 N", "ja": "球速標本 N"},
+  {"en": "bWAR and fWAR use different methods. They are not added together.", "ko": "bWAR와 fWAR는 산정 방식이 달라 합산하지 않습니다.", "ja": "bWARとfWARは算出方法が異なるため、合算しません。"},
+  {"en": "Chart season", "ko": "차트 시즌", "ja": "グラフの対象シーズン"},
+  {"en": "Profile season", "ko": "선수 기록 시즌", "ja": "選手成績の対象シーズン"},
+  {"en": "Season pitching stats and batting tracking are shown separately.", "ko": "시즌 투수 기록과 타격 시 배트 트래킹을 구분해 표시합니다.", "ja": "シーズンの投手成績と打撃時のバットトラッキングを分けて表示します。"},
+  {"en": "Rates use the indicated denominators, not league percentiles.", "ko": "막대는 각 항목의 실제 비율로, 리그 순위가 아닙니다.", "ja": "各バーは項目ごとの実際の割合で、リーグ内の順位ではありません。"},
+  {"en": "Present", "ko": "기록 있음", "ja": "記録あり"},
+  {"en": "Overview", "ko": "요약", "ja": "概要"},
+  {"en": "Bat Tracking", "ko": "배트 트래킹", "ja": "バットトラッキング"},
+  {"en": "Bat Speed", "ko": "배트 스피드", "ja": "バットスピード"},
+  {"en": "Swing Length", "ko": "스윙 궤적 길이", "ja": "スイングの長さ"},
+  {"en": "Competitive Swings", "ko": "경쟁 스윙 수", "ja": "コンペティティブスイング数"},
+  {"en": "Fast Swing Rate", "ko": "빠른 스윙 비율", "ja": "高速スイング率"},
+  {"en": "Squared-up / Swing", "ko": "스윙당 정타율", "ja": "スイングあたりの芯打率"},
+  {"en": "Squared-up / Contact", "ko": "컨택당 정타율", "ja": "コンタクトあたりの芯打率"},
+  {"en": "Blasts / Swing", "ko": "스윙당 블라스트율", "ja": "スイングあたりのブラスト率"},
+  {"en": "Season overview", "ko": "시즌 한눈에 보기", "ja": "シーズン概要"},
+  {"en": "View player sources or import a B-Ref file.", "ko": "선수 기록의 출처를 확인하거나 B-Ref 파일을 가져옵니다.", "ja": "選手成績の出典を確認するか、B-Refファイルを取り込みます。"},
+  {"en": "Select a player to see season stats by source.", "ko": "선수를 선택하면 출처별 시즌 기록을 볼 수 있어요.", "ja": "選手を選択すると、出典別にシーズン成績を確認できます。"},
+  {"en": "Schedule and box scores", "ko": "일정과 경기 기록", "ja": "日程と試合記録"},
+  {"en": "Contact and pitching", "ko": "타구와 투구 추적", "ja": "打球・投球の追跡"},
+  {"en": "Batting and pitching value", "ko": "타격과 투구 기여도", "ja": "打撃・投球の貢献度"},
+  {"en": "Season value and context", "ko": "시즌 기여도와 조정 지표", "ja": "シーズン貢献度と補正指標"},
+  {"en": "No matching metrics", "ko": "해당 지표 없음", "ja": "該当指標なし"},
+  {"en": "Partial data", "ko": "일부만 제공", "ja": "一部のみ"},
+  {"en": "File import", "ko": "파일 가져옴", "ja": "ファイル取込"},
+  {"en": "Recorded", "ko": "기록일", "ja": "記録日"},
+  {"en": "Open in browser", "ko": "브라우저에서 열기", "ja": "ブラウザで開く"},
+  {"en": "fWAR and bWAR use different methods. Do not add them.", "ko": "fWAR와 bWAR는 산출 방식이 달라 합산하지 않습니다.", "ja": "fWARとbWARは算出方法が異なるため合算しません。"},
+  {"en": "Loading bat tracking…", "ko": "배트 트래킹 조회 중…", "ja": "バットトラッキングを取得中…"},
+  {"en": "Bat tracking unavailable", "ko": "배트 트래킹을 불러오지 못했습니다", "ja": "バットトラッキングを取得できませんでした"},
+  {"en": "Hide details", "ko": "상세 접기", "ja": "詳細を非表示"},
+  {"en": "Previous day", "ko": "전날", "ja": "前日"},
+  {"en": "Next day", "ko": "다음 날", "ja": "翌日"},
+  {"en": "Game date", "ko": "경기 날짜", "ja": "試合日"},
+  {"en": "In Progress", "ko": "진행 중", "ja": "試合中"},
+  {"en": "Scheduled", "ko": "예정", "ja": "試合予定"},
+  {"en": "Final", "ko": "종료", "ja": "試合終了"},
+  {"en": "The original cache is damaged and has been preserved. Using a recovery cache.", "ko": "손상된 원본 캐시는 보존하고 복구용 캐시를 사용 중입니다.", "ja": "破損したキャッシュを保存し、復旧用のキャッシュを使用しています。"},
+  {"en": "Batting and pitching records are separate. WAR is not combined.", "ko": "타격과 투구 기록을 구분하며 WAR는 합산하지 않습니다.", "ja": "打撃と投球の記録を別々に表示し、WARは合算しません。"},
+  {"en": "No alternate role was loaded for this season.", "ko": "이 시즌의 다른 역할 기록은 불러오지 못했습니다.", "ja": "今季のもう一方の記録は読み込まれていません。"},
+  {"en": "Postponed", "ko": "연기", "ja": "延期"}
 ]

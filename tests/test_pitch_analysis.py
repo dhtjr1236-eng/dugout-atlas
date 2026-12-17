@@ -107,6 +107,7 @@ def test_player_summary_cards_bind_bundle_and_trend_uses_spline_chart():
     view.set_bundle(bundle)
 
     assert len(view.summary_cards) == 4
+    assert view.current_trend_season == 2025
     assert [card.value_label.text() for card in view.summary_cards] == [
         '0.875', '4.20', '93.4', '47.2%'
     ]
@@ -114,6 +115,30 @@ def test_player_summary_cards_bind_bundle_and_trend_uses_spline_chart():
     war_chart = view.chart_tabs.widget(3).findChild(ModernSplineChart)
     assert war_chart is not None
     assert len(war_chart.ax.lines[0].get_xdata()) > 4
+    for chart_index in (0, 1, 2):
+        view.chart_tabs.setCurrentIndex(chart_index)
+        assert not view.trend_controls.isHidden()
+        assert not view.trend_season.isHidden()
+        assert view.trend_period.isHidden()
+    selected_seasons = []
+    view.trend_season_changed.connect(selected_seasons.append)
+    view.trend_season.setCurrentIndex(view.trend_season.findData(2023))
+    assert selected_seasons == [2023]
+    view.set_chart_statcast(2023, {
+        'Exit Velocities': [80.0, 100.0],
+        'Barrel %': 18.5,
+        'Hard Hit %': 12.5,
+    })
+    from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
+    exit_velocity = view.chart_tabs.widget(0).findChild(FigureCanvasQTAgg)
+    assert sum(patch.get_height() for patch in exit_velocity.figure.axes[0].patches) == 2
+    barrel = view.chart_tabs.widget(1).findChild(FigureCanvasQTAgg)
+    assert barrel.figure.axes[0].patches[0].get_height() == 18.5
+    hard_hit = view.chart_tabs.widget(2).findChild(FigureCanvasQTAgg)
+    assert hard_hit.figure.axes[0].patches[0].get_height() == 12.5
+    view.set_chart_statcast(2022, {'Hard Hit %': 5.0})
+    hard_hit = view.chart_tabs.widget(2).findChild(FigureCanvasQTAgg)
+    assert hard_hit.figure.axes[0].patches[0].get_height() == 12.5
 
     emitted = []
     view.trend_period_changed.connect(emitted.append)

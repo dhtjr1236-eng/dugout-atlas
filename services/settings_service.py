@@ -4,10 +4,12 @@ import json
 import platform
 import shutil
 import sys
+from contextlib import closing
 from datetime import UTC, datetime
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 
+from config.paths import player_override_path
 from config.settings import CACHE_DIR, DATA_DIR, RUNTIME_ROOT, SETTINGS
 
 from services.provider_cache import SOURCES, refresh
@@ -75,6 +77,7 @@ def copy_data_location(destination: str, db) -> str:
     target.mkdir(parents=True, exist_ok=True)
     data = target / 'data'
     data.mkdir()
+    copied_config = False
     try:
         for item in DATA_DIR.iterdir():
             if item.is_symlink() or item.name in {db.db_path.name, db.db_path.name + '-wal', db.db_path.name + '-shm'}:
@@ -87,9 +90,17 @@ def copy_data_location(destination: str, db) -> str:
             elif item.is_file():
                 shutil.copy2(item, data / item.name)
         import sqlite3
-        with db.connection() as source, sqlite3.connect(data / db.db_path.name) as output:
+        with db.connection() as source, closing(sqlite3.connect(data / db.db_path.name)) as output:
             source.backup(output)
+        override = player_override_path(current)
+        if override.is_file() and not override.is_symlink():
+            (target / "config").mkdir()
+            copied_config = True
+            shutil.copy2(override, target / "config" / override.name)
     except Exception:
+        if copied_config:
+            (target / "config" / override.name).unlink(missing_ok=True)
+            (target / "config").rmdir()
         shutil.rmtree(data)
         raise
     return str(target)

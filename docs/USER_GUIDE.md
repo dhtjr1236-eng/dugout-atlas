@@ -1,18 +1,18 @@
 # Dugout Atlas 사용자 가이드
 
-대상: v1.95 / Windows 10·11 x64. 과거 변경 내역은 [CHANGELOG](../CHANGELOG.md)에서 확인합니다.
+대상: v2.0 소스 및 해당 버전의 로컬 설치판 / Windows 10·11 x64. [새 화면과 배트 트래킹](PATCH_v2.0.md), [변경 내역](../CHANGELOG.md)을 참고하세요.
 
 ## 설치·실행·업데이트
 
-### Windows 설치판 권장
+### v2.0 로컬 설치판
 
-1. [v1.95 릴리스](https://github.com/dhtjr1236-eng/dugout-atlas/releases/tag/v1.95)에서 공개판 `DugoutAtlas-v1.95-Setup.exe`를 받습니다.
+1. `DugoutAtlas-v2.0-Setup.exe`가 있다면 실행하세요. [공개 릴리스](https://github.com/dhtjr1236-eng/dugout-atlas/releases)는 이 소스와 버전이 다를 수 있습니다.
 2. 설치 마법사를 마친 뒤 완료 화면이나 시작 메뉴에서 Dugout Atlas를 실행합니다. Python이나 `install.bat`은 필요 없습니다.
 3. 업데이트할 때는 앱을 종료한 뒤 새 버전 설치 파일을 실행합니다. 프로그램과 사용자 데이터는 별도 위치에 저장됩니다.
 
 ### 소스에서 실행하는 경우
 
-Python 3.12 이상을 설치하고 릴리스의 `DugoutAtlas-v1.95-source.zip` 전체를 압축 해제한 뒤 `install.bat`, `run.bat` 순서로 실행합니다. `main.py`나 `config/paths.py`만 따로 옮기지 마세요. `paths.py`는 경로를 계산하는 모듈입니다.
+v2.0은 Python 3.12 이상을 설치하고 현재 소스 전체를 같은 폴더에 둔 뒤, `install.bat`, `run.bat` 순서로 실행합니다. `main.py`나 `config/paths.py`만 따로 옮기지 마세요.
 
 소스 실행 폴더를 바꾸거나 설치판으로 전환하면 기존 DB가 자동으로 복사되지 않습니다. 두 앱을 종료하고 기존·새 데이터 위치를 백업한 뒤 [설치판 데이터 이전 안내](WINDOWS_INSTALLER_BUILD_KO.md#데이터-위치와-기존-소스-실행-사용자)를 확인하세요. 데이터가 안 보인다고 기존 DB를 삭제하거나 빈 DB로 덮어쓰지 마세요.
 
@@ -47,7 +47,11 @@ Python 3.12 이상을 설치하고 릴리스의 `DugoutAtlas-v1.95-source.zip` �
 | 다운로드 캐시·사진 | 데이터 루트의 `cache/` | 왼쪽과 동일한 상대 경로 |
 | 로그 | 데이터 루트의 `logs/dugout_atlas.log` | 왼쪽과 동일한 상대 경로 |
 
-두 방식 모두 선수 이름을 사용자 지정하는 파일은 `%LOCALAPPDATA%\Dugout Atlas\config\player_names_override.json`, 기본 내보내기 폴더는 `%LOCALAPPDATA%\Dugout Atlas\exports`입니다. `LOCALAPPDATA`가 없으면 홈 폴더 아래 `AppData/Local`을 사용합니다. 일반 설정은 기존 Windows QSettings를 유지합니다.
+선수 이름은 현재 데이터 루트의 `config/player_names_override.json`에서, 기본 내보내기 폴더는 같은 루트의 `exports/`에서 찾을 수 있습니다. 새 위치에 이름 파일이 없으면 기존 사용자 폴더의 파일도 확인합니다. 일반 설정은 기존 Windows QSettings를 유지합니다.
+
+## 투타겸업 선수
+
+선수 화면에서 시즌을 고릅니다. 타격과 투구 기록이 모두 있는 시즌은 타격 기록으로 시작하며 이름 아래의 역할 선택기로 투구 기록과 전환할 수 있습니다. 화면의 WAR는 선택한 역할의 값이며 두 역할을 합치지 않습니다.
 
 ## 선수 이름 수정
 
@@ -65,7 +69,7 @@ Python 3.12 이상을 설치하고 릴리스의 `DugoutAtlas-v1.95-source.zip` �
 
 ## Baseball-Reference 자료 가져오기
 
-1. 앱의 **B-Ref 다운로드**로 공식 데이터 디렉터리를 엽니다.
+1. 상단 **데이터 출처**를 펼친 뒤 **B-Ref 다운로드**로 공식 데이터 디렉터리를 엽니다.
 2. 공식 WAR ZIP 또는 TXT/CSV를 다운로드합니다.
 3. **B-Ref 파일 가져오기**에서 파일을 선택합니다.
 

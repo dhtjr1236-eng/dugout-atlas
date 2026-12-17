@@ -1,0 +1,2 @@
+/install.bat text eol=crlf
+/verify.bat text eol=crlf

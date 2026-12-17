@@ -15,6 +15,54 @@ from services.base_http import async_get_bytes, async_get_json
 LOGGER = logging.getLogger(__name__)
 
 
+def _integer(value: Any) -> int | None:
+    if isinstance(value, bool) or isinstance(value, float) and not value.is_integer():
+        return None
+    try:
+        return int(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
+def _id(value: Any) -> int:
+    return max(0, _integer(value) or 0)
+
+
+def season_stat(payload: dict[str, Any], player_id: int, season: int, group: str,
+                sit_code: str | None = None) -> dict[str, Any]:
+    """Select one official regular-season total, never a guessed team or mean.
+
+    In MLB's season response the aggregate may precede team rows. In the
+    statSplits response the same player's aggregate may instead be last.
+    """
+    rows = []
+    for bucket in payload.get("stats") or ():
+        if not isinstance(bucket, dict):
+            continue
+        category = (bucket.get("group") or {}).get("displayName")
+        if category and str(category).casefold() != group.casefold():
+            continue
+        for row in bucket.get("splits") or ():
+            if not isinstance(row, dict):
+                continue
+            if "season" in row and _integer(row["season"]) != season:
+                continue
+            if row.get("gameType", "R") != "R":
+                continue
+            player = row.get("player")
+            if player is not None and (not isinstance(player, dict) or _id(player.get("id")) != player_id):
+                continue
+            if sit_code and (row.get("split") or {}).get("code", sit_code) != sit_code:
+                continue
+            rows.append(row)
+    if len(rows) > 1:
+        totals = [row for row in rows if (_integer(row.get("numTeams")) or 0) > 1]
+        rows = totals or [row for row in rows if not row.get("team")]
+    if len(rows) != 1 or not isinstance(rows[0].get("stat"), dict):
+        return {}
+    return dict(rows[0]["stat"])
+
+
 class MLBApiService:
     """Live MLB Stats API adapter.
 
@@ -42,27 +90,27 @@ class MLBApiService:
         return games
 
     def _parse_schedule_game(self, game: dict[str, Any]) -> GameSummary:
-        teams = game.get("teams", {})
-        away_data = teams.get("away", {})
-        home_data = teams.get("home", {})
-        away_team = away_data.get("team", {})
-        home_team = home_data.get("team", {})
+        teams = game.get("teams", {}) or {}
+        away_data = teams.get("away", {}) or {}
+        home_data = teams.get("home", {}) or {}
+        away_team = away_data.get("team", {}) or {}
+        home_team = home_data.get("team", {}) or {}
         linescore = game.get("linescore", {}) or {}
         status = game.get("status", {}) or {}
         venue = game.get("venue", {}) or {}
         return GameSummary(
-            game_pk=int(game.get("gamePk", 0)),
+            game_pk=_id(game.get("gamePk", 0)),
             game_date=str(game.get("gameDate", "")),
             status=str(status.get("abstractGameState", "Unknown")),
             detailed_status=str(status.get("detailedState", "Unknown")),
             away=TeamRef(
-                id=int(away_team.get("id", 0)),
+                id=_id(away_team.get("id", 0)),
                 name=str(away_team.get("name", "Away")),
                 abbreviation=str(away_team.get("abbreviation", "")),
                 score=self._safe_int(away_data.get("score")),
             ),
             home=TeamRef(
-                id=int(home_team.get("id", 0)),
+                id=_id(home_team.get("id", 0)),
                 name=str(home_team.get("name", "Home")),
                 abbreviation=str(home_team.get("abbreviation", "")),
                 score=self._safe_int(home_data.get("score")),
@@ -114,13 +162,13 @@ class MLBApiService:
                 recent_play = str(recent_result.get("description", ""))
 
         away = TeamRef(
-            id=int(away_team_data.get("id", 0)),
+            id=_id(away_team_data.get("id", 0)),
             name=str(away_team_data.get("name", "Away")),
             abbreviation=str(away_team_data.get("abbreviation", "")),
             score=self._safe_int(away_score),
         )
         home = TeamRef(
-            id=int(home_team_data.get("id", 0)),
+            id=_id(home_team_data.get("id", 0)),
             name=str(home_team_data.get("name", "Home")),
             abbreviation=str(home_team_data.get("abbreviation", "")),
             score=self._safe_int(home_score),
@@ -137,13 +185,13 @@ class MLBApiService:
             )
 
         return GameDetail(
-            game_pk=int(game_data.get("game", {}).get("pk") or payload.get("gamePk") or 0),
+            game_pk=_id((game_data.get("game") or {}).get("pk") or payload.get("gamePk") or 0),
             away=away,
             home=home,
             status=str(status.get("detailedState", "Unknown")),
-            balls=int(count.get("balls") or 0),
-            strikes=int(count.get("strikes") or 0),
-            outs=int(count.get("outs") or linescore.get("outs") or 0),
+            balls=_id(count.get("balls") or 0),
+            strikes=_id(count.get("strikes") or 0),
+            outs=_id(count.get("outs") or linescore.get("outs") or 0),
             inning=self._safe_int(about.get("inning") or linescore.get("currentInning")),
             inning_state=str(linescore.get("inningState", "")),
             on_first=bool(offense.get("first")),
@@ -170,16 +218,18 @@ class MLBApiService:
 
     @staticmethod
     def _person_from_matchup(data: Any) -> LineupPlayer | None:
-        if not isinstance(data, dict) or not data.get("id"):
+        if not isinstance(data, dict) or not (pid := _id(data.get("id"))):
             return None
-        return LineupPlayer(id=int(data["id"]), name=str(data.get("fullName", "")))
+        return LineupPlayer(id=pid, name=str(data.get("fullName", "")))
 
     def _extract_lineup(self, team_box: dict[str, Any]) -> list[LineupPlayer]:
         players = team_box.get("players", {}) or {}
         order = team_box.get("battingOrder", []) or []
         result: list[LineupPlayer] = []
         for raw_id in order:
-            player_id = int(raw_id)
+            player_id = _id(raw_id)
+            if not player_id:
+                continue
             pdata = players.get(f"ID{player_id}", {}) or {}
             person = pdata.get("person", {}) or {}
             position = pdata.get("position", {}) or {}
@@ -198,9 +248,6 @@ class MLBApiService:
                 )
             )
 
-        # Add current pitcher if not already listed, useful before a lineup is posted.
-        pitcher_id = team_box.get("teamStats", {}).get("pitching")
-        _ = pitcher_id  # teamStats has no player identity; kept for schema compatibility.
         return result
 
     @staticmethod
@@ -225,11 +272,8 @@ class MLBApiService:
                 continue
             matchup = play.get("matchup", {}) or {}
             pitcher = matchup.get("pitcher", {}) or {}
-            try:
-                pitcher_id = int(pitcher.get("id"))
-            except (TypeError, ValueError):
-                continue
-            if pitcher_id in seen:
+            pitcher_id = _id(pitcher.get("id"))
+            if not pitcher_id or pitcher_id in seen:
                 continue
             seen.add(pitcher_id)
             result.append((pitcher_id, str(pitcher.get("fullName", ""))))
@@ -256,11 +300,8 @@ class MLBApiService:
         seen: set[int] = set()
 
         for raw_id in pitcher_ids:
-            try:
-                player_id = int(raw_id)
-            except (TypeError, ValueError):
-                continue
-            if player_id in seen:
+            player_id = _id(raw_id)
+            if not player_id or player_id in seen:
                 continue
             seen.add(player_id)
             pdata = players.get(f"ID{player_id}", {}) or {}
@@ -297,15 +338,10 @@ class MLBApiService:
                 innings = pitching.get("inningsPitched")
                 if not pitching or (batters_faced in (None, 0, "0") and innings in (None, "", "0.0")):
                     continue
-                try:
-                    player_id = int(str(key).replace("ID", ""))
-                except ValueError:
-                    person = pdata.get("person", {}) or {}
-                    try:
-                        player_id = int(person.get("id"))
-                    except (TypeError, ValueError):
-                        continue
                 person = pdata.get("person", {}) or {}
+                player_id = _id(str(key).removeprefix("ID")) or _id(person.get("id"))
+                if not player_id:
+                    continue
                 position = pdata.get("position", {}) or {}
                 result.append(
                     LineupPlayer(
@@ -326,12 +362,14 @@ class MLBApiService:
         if not people:
             raise LookupError(f"MLB player {player_id} not found")
         person = people[0]
+        if not isinstance(person, dict) or not _id(person.get("id")) or _id(person["id"]) != player_id:
+            raise LookupError("MLB profile returned no matching player identity")
         current_team = person.get("currentTeam", {}) or {}
         position = person.get("primaryPosition", {}) or {}
         bat_side = person.get("batSide", {}) or {}
         pitch_hand = person.get("pitchHand", {}) or {}
         return PlayerProfile(
-            id=int(person.get("id", player_id)),
+            id=player_id,
             full_name=str(person.get("fullName", "Unknown")),
             team=str(current_team.get("name", "")),
             position=str(position.get("abbreviation", "")),
@@ -349,12 +387,7 @@ class MLBApiService:
             f"{self.base}/v1/people/{player_id}/stats",
             params={"stats": "season", "group": group, "season": season, "gameType": "R"},
         )
-        stats = payload.get("stats", []) or []
-        for bucket in stats:
-            splits = bucket.get("splits", []) or []
-            if splits:
-                return dict(splits[0].get("stat", {}) or {})
-        return {}
+        return season_stat(payload, player_id, season, group)
 
     async def search_people(self, query: str, limit: int = 10) -> list[dict[str, Any]]:
         text = query.strip()
@@ -367,9 +400,11 @@ class MLBApiService:
         )
         results: list[dict[str, Any]] = []
         for person in payload.get("people", []) or []:
+            if not isinstance(person, dict) or not (pid := _id(person.get("id"))):
+                continue
             results.append(
                 {
-                    "id": int(person.get("id", 0)),
+                    "id": pid,
                     "name": str(person.get("fullName", "")),
                     "position": str((person.get("primaryPosition", {}) or {}).get("abbreviation", "")),
                     "team": str((person.get("currentTeam", {}) or {}).get("name", "")),
@@ -418,9 +453,11 @@ class MLBApiService:
             league = record.get("league", {}) or {}
             for team_record in record.get("teamRecords", []) or []:
                 team = team_record.get("team", {}) or {}
+                # Retain provider standings even when no team detail can be opened.
+                team_id = _id(team.get("id"))
                 rows.append(
                     {
-                        "team_id": int(team.get("id", 0)),
+                        "team_id": team_id,
                         "team": str(team.get("name", "")),
                         "wins": team_record.get("wins"),
                         "losses": team_record.get("losses"),
@@ -452,7 +489,7 @@ class MLBApiService:
             for bucket in payload.get("stats", []) or []:
                 for split in bucket.get("splits", []) or []:
                     team = split.get("team", {}) or {}
-                    team_id = int(team.get("id", 0))
+                    team_id = _id(team.get("id", 0))
                     if team_id:
                         result[team_id] = {
                             "team_id": team_id,
@@ -497,9 +534,4 @@ class MLBApiService:
                 result[group] = splits[0].get("stat", {}) or {}
         return result
 
-    @staticmethod
-    def _safe_int(value: Any) -> int | None:
-        try:
-            return int(value)
-        except (TypeError, ValueError):
-            return None
+    _safe_int = staticmethod(_integer)

@@ -9,7 +9,15 @@ OUT = ROOT / 'build/licenses'
 
 
 def collect():
-    OUT.mkdir(parents=True, exist_ok=True)
+    # Only remove this build's generated inventory. Never follow a linked build tree.
+    for directory in (ROOT / "build", OUT):
+        if directory.is_symlink() or directory.is_junction():
+            raise ValueError("Linked build directories are not allowed")
+    if OUT.resolve() != ROOT / "build" / "licenses":
+        raise ValueError("Unexpected license directory")
+    if OUT.exists():
+        shutil.rmtree(OUT)
+    OUT.mkdir(parents=True)
     inventory = []
     for dist in sorted(distributions(), key=lambda d: d.metadata.get('Name', '').lower()):
         name = dist.metadata.get('Name', 'unknown')

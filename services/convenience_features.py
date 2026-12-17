@@ -136,6 +136,7 @@ def install_convenience_features() -> None:
             )
             self.favorite_list.addItem(tr(item))
 
+        self.favorite_list.setVisible(self.favorite_list.count() > 0)
         player = getattr(self, "_favorite_player_payload", None)
         if player:
             active = self._favorites.is_player(int(player["id"]))
@@ -192,10 +193,11 @@ def install_convenience_features() -> None:
             return
 
         box = QGroupBox(tr("즐겨찾기 / 알림"))
+        box.setObjectName("watchlist")
         layout = QVBoxLayout(box)
 
         self.favorite_list = QListWidget()
-        self.favorite_list.setMaximumHeight(160)
+        self.favorite_list.setMaximumHeight(116)
         layout.addWidget(self.favorite_list)
 
         self.favorite_player_button = QPushButton(tr("☆ 현재 선수 저장"))
@@ -274,6 +276,11 @@ def install_convenience_features() -> None:
         )
 
         original_set_games(self, games)
+        if not games:
+            self._favorite_away_team = self._favorite_home_team = None
+            for button, text in ((self.favorite_away_button, "☆ 원정팀"), (self.favorite_home_button, "☆ 홈팀")):
+                button.setEnabled(False)
+                button.setText(tr(text))
 
         current: dict[int, tuple[Any, ...]] = {}
         for game in games:

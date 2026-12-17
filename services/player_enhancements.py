@@ -7,19 +7,18 @@ from services.provider_cache import sourced, stamp, snapshot, request, key as re
 import asyncio
 import logging
 import math
-import time
 from datetime import UTC, date, datetime
 from typing import Any
 from urllib.parse import urlencode
 
 LOGGER = logging.getLogger(__name__)
-PLATOON_CACHE_SOURCE = "fangraphs_platoon_v2"
+PLATOON_CACHE_SOURCE = "fangraphs_platoon_v3"
 FANGRAPHS_SPLIT_MONTHS = {"left": "13", "right": "14"}
 MLB_SPLIT_CODES = {"left": "vl", "right": "vr"}
 
 
 def _safe_float(value: Any) -> float | None:
-    if value is None:
+    if value is None or isinstance(value, bool):
         return None
     if isinstance(value, str):
         value = value.strip().replace(",", "")
@@ -144,9 +143,9 @@ def _fetch_mlb_split(
     pitcher: bool,
     sit_code: str,
 ) -> tuple[dict[str, Any], str]:
-    import requests
-
     from config.settings import SETTINGS
+    from services.base_http import sync_get_json
+    from services.mlb_api import season_stat
 
     group = "pitching" if pitcher else "hitting"
     url = f"{SETTINGS.mlb_api_base.rstrip('/')}/v1/people/{int(player_id)}/stats"
@@ -157,27 +156,9 @@ def _fetch_mlb_split(
         "sitCodes": sit_code,
         "season": int(season),
     }
-    session = requests.Session()
-    session.headers.update({"User-Agent": SETTINGS.user_agent, "Accept": "application/json"})
-    last_error: Exception | None = None
-    for attempt in range(1, SETTINGS.request_retries + 1):
-        try:
-            response = session.get(url, params=params, timeout=SETTINGS.request_timeout_seconds)
-            response.raise_for_status()
-            payload = response.json()
-            for bucket in payload.get("stats", []) or []:
-                splits = bucket.get("splits", []) or []
-                if not splits:
-                    continue
-                stat = splits[0].get("stat", {}) or {}
-                metrics = _extract_metrics(stat)
-                return metrics, str(response.url)
-            return {}, str(response.url)
-        except (requests.RequestException, ValueError) as exc:
-            last_error = exc
-            if attempt < SETTINGS.request_retries:
-                time.sleep(min(1.5 * attempt, 4.5))
-    raise RuntimeError(f"MLB platoon split request failed: {last_error}")
+    payload = sync_get_json(url, params=params)
+    stat = season_stat(payload, int(player_id), int(season), group, sit_code)
+    return (_extract_metrics(stat) if stat else {}), f"{url}?{urlencode(params)}"
 
 
 @sourced("FanGraphs", "MLB")
@@ -297,6 +278,11 @@ def install_player_enhancements() -> None:
         self: PlayerService, player_id: int, season: int
     ):
         bundle = await original_get_bundle(self, player_id, season)
+        roles = (bundle, bundle.alternate_role) if bundle.alternate_role else (bundle,)
+        await asyncio.gather(*(add_platoon(self, role, player_id, season) for role in roles))
+        return bundle
+
+    async def add_platoon(self: PlayerService, bundle, player_id: int, season: int) -> None:
         try:
             platoon = await asyncio.to_thread(
                 get_platoon_splits,
@@ -323,7 +309,6 @@ def install_player_enhancements() -> None:
         except Exception as exc:
             LOGGER.exception("Platoon split failed player=%s season=%s", player_id, season)
             bundle.errors.append(f"Platoon: {exc}")
-        return bundle
 
     def handle_player_season_change(self: PlayerView) -> None:
         if self.player_season_combo.signalsBlocked():
@@ -438,7 +423,7 @@ def install_player_enhancements() -> None:
 
         def preview(payload):
             generation, versions, pid, target, pitcher, bundle, states = payload
-            if (self._player_busy and generation == self._player_generation and versions == snapshot()
+            if (not self._closing and self._player_busy and generation == self._player_generation and versions == snapshot()
                     and self.selected_player_id == pid == bundle.profile.id
                     and self._player_request_key[1] in (None, target) and pitcher == bundle.profile.is_pitcher):
                 self.window.player_view.show_preview(target, bundle, states)
@@ -457,8 +442,11 @@ def install_player_enhancements() -> None:
         self.load_player(self.selected_player_id, year)
 
     def load_player_with_season(
-        self: AppController, player_id: int, season: int | None = None, *, navigate: bool = True
+        self: AppController, player_id: int, season: int | None = None, *, navigate: bool = True,
+        _retry: bool = True
     ) -> None:
+        if self._closing:
+            return
         same_player = self.selected_player_id == player_id
         requested_season = int(season) if season is not None else (self.selected_player_season if same_player else None)
         request_key = (player_id, requested_season)
@@ -474,12 +462,16 @@ def install_player_enhancements() -> None:
         self.selected_player_id = player_id
         self._player_busy = True
         if navigate:
-            self.window.show_player_loading(player_id)
+            # A stale-cache retry must never steal focus from another tab.
+            if _retry:
+                self.window.show_player_loading(player_id)
+            else:
+                self.window.player_view.set_loading(player_id)
         versions = snapshot()
         progress = self.window.player_view.progress
 
         def report(target, bundle, states):
-            if navigate:
+            if navigate and not self._closing:
                 progress.emit((generation, versions, player_id, target, bundle.profile.is_pitcher, bundle, states))
 
         async def task() -> tuple[Any, list[int], int]:
@@ -500,16 +492,28 @@ def install_player_enhancements() -> None:
                 return
             self._player_busy = False
             bundle, seasons, target = payload
-            if (versions != snapshot() or self.selected_player_id != player_id or bundle.profile.id != player_id
-                    or requested_season not in (None, target)):
-                self.window.player_view.end_preview()
+            if self._closing or self.selected_player_id != player_id:
+                return
+            if bundle.profile.id != player_id or requested_season not in (None, target):
+                failure("Player or season mismatch")
+                return
+            if versions != snapshot():
+                if _retry:
+                    load_player_with_season(self, player_id, requested_season, navigate=navigate, _retry=False)
+                elif navigate:
+                    self.window.player_view.load_failed()
+                    self.window.set_busy(tr("조회 실패 · 다시 시도"))
                 return
             self._player_seasons[player_id] = seasons
             self.selected_player_season = target
             if navigate and self.window.tabs.currentWidget() is self.window.player_view:
                 self.season = target
             self.window.player_view.set_available_seasons(seasons, target)
+            bundle = self._preferred_role(bundle)
             self.window.show_player(bundle)
+            bat_tracking = getattr(self, '_load_bat_tracking', None)
+            if bat_tracking is not None:
+                bat_tracking(bundle.profile, target, generation)
             self.load_player_portrait(player_id)
             self.window.set_busy(tr(f"Player data loaded: {bundle.profile.full_name} · {target}"))
             if bundle.profile.is_pitcher:
@@ -526,8 +530,8 @@ def install_player_enhancements() -> None:
             if generation != self._player_generation:
                 return
             self._player_busy = False
-            self.window.player_view.end_preview()
             if navigate:
+                self.window.player_view.load_failed()
                 self._default_error(message)
             else:
                 LOGGER.warning("Background player refresh failed: %s", message)

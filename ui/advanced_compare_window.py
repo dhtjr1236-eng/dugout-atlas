@@ -40,6 +40,7 @@ class AdvancedCompareWindow(QMainWindow):
         super().__init__(parent)
         self.service=AdvancedCompareService(player_service)
         self.default_season=season
+        self._closing = False
         self._threads:set[TaskThread]=set()
         self.slots:list[Slot]=[]
         self._load_versions = [0, 0, 0, 0]
@@ -121,11 +122,16 @@ class AdvancedCompareWindow(QMainWindow):
         compact_main_window(self, 1500, 900)
 
     def _run(self,task,on_success,on_error=None):
+        if self._closing:
+            return
         thread=TaskThread(task,self); self._threads.add(thread)
         def cleanup():
             self._threads.discard(thread); thread.deleteLater()
-        thread.succeeded.connect(on_success)
-        thread.failed.connect(on_error or (lambda _m:None)); thread.finished.connect(cleanup); thread.start()
+        thread.succeeded.connect(lambda result: None if self._closing else on_success(result))
+        if on_error is not None:
+            thread.failed.connect(lambda exc: None if self._closing else on_error(exc))
+        thread.finished.connect(cleanup)
+        thread.start()
 
     def _add_slot(self)->None:
         if len(self.slots)>=4: return
@@ -185,7 +191,7 @@ class AdvancedCompareWindow(QMainWindow):
 
         self._run(lambda: self.service.search(query), done, lambda _message: done([]))
 
-    def _load_slot(self,index:int,player_id:int)->None:
+    def _load_slot(self, index: int, player_id: int, *, retry: bool = True) -> None:
         if index < 3:
             self.race.cancel()
         slot = self.slots[index]
@@ -200,9 +206,23 @@ class AdvancedCompareWindow(QMainWindow):
         if index < 3:
             self._sync_race()
         self._render()
-        self._run(lambda:self.service.load(player_id,season),
-                  lambda bundle:self._loaded(index,bundle,version,season) if versions == snapshot() else None,
-                  lambda message:self._load_failed(index,version,message))
+        def completed(bundle):
+            if (self._closing or version != self._load_versions[index]
+                    or slot.player_id != player_id or slot.season.value() != season):
+                return
+            if versions != snapshot():
+                if retry:
+                    self._load_slot(index, player_id, retry=False)
+                else:
+                    self._load_failed(index, version, tr("조회 실패 · 다시 시도"))
+                return
+            if bundle.profile.id != player_id:
+                self._load_failed(index, version, tr("조회 실패 · 다시 시도"))
+                return
+            self._loaded(index, bundle, version, season)
+
+        self._run(lambda: self.service.load(player_id, season), completed,
+                  lambda message: self._load_failed(index, version, message))
 
     def _load_failed(self,index,version,message):
         if version == self._load_versions[index]:

@@ -27,6 +27,46 @@ def test_old_period_response_cannot_replace_new_season_and_retries_same_period(p
     assert retried == ['monthly']
 
 
+def test_chart_season_fetches_and_applies_statcast_for_selected_year():
+    from controllers.app_controller import AppController
+
+    fetched = []
+    applied = []
+    data = {'Hard Hit %': 42.0}
+    view = SimpleNamespace(
+        current_bundle=SimpleNamespace(
+            profile=SimpleNamespace(id=1, is_pitcher=False)
+        ),
+        current_chart_statcast_season=2025,
+        current_trend_season=2024,
+        set_chart_statcast=lambda season, result: applied.append((season, result)),
+    )
+    pending = []
+    controller = SimpleNamespace(
+        window=SimpleNamespace(player_view=view),
+        selected_player_id=1,
+        _player_generation=3,
+        players=SimpleNamespace(
+            statcast=SimpleNamespace(
+                get_batter_metrics=lambda player_id, season: (
+                    fetched.append((player_id, season)) or data
+                )
+            )
+        ),
+        _run_latest=lambda *args: pending.append(args),
+    )
+
+    AppController.load_player_chart_statcast(controller, 2024)
+
+    channel, key, task, success, _failure = pending[0]
+    assert channel == 'player-chart-statcast'
+    assert key[:3] == (1, 2024, 3)
+    assert task() == data
+    success(data)
+    assert fetched == [(1, 2024)]
+    assert applied == [(2024, data)]
+
+
 def test_installed_season_loader_discards_stale_results_and_allows_fast_changes(tmp_path, monkeypatch):
     # Production startup patches classes; isolate that installation from other tests.
     import os

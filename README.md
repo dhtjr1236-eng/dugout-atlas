@@ -1,14 +1,14 @@
-# ⚾ Dugout Atlas
+# ⚾ Dugout Atlas v2.0
 
 A Windows desktop app for exploring MLB games and player data. Follow games and lineups during the season, or compare favorite players and past seasons during the offseason.
 
-**[Download for Windows](https://github.com/dhtjr1236-eng/dugout-atlas/releases/download/v1.95/DugoutAtlas-v1.95-Setup.exe)** · [한국어](README.ko.md) · [User guide](docs/USER_GUIDE.md) · [Changelog](CHANGELOG.md) · [All releases](https://github.com/dhtjr1236-eng/dugout-atlas/releases)
+**[What's new in v2.0](docs/PATCH_v2.0.md)** · [한국어](README.ko.md) · [User guide](docs/USER_GUIDE.md) · [Changelog](CHANGELOG.md) · [All releases](https://github.com/dhtjr1236-eng/dugout-atlas/releases)
 
-[Public v1.95 release and assets](https://github.com/dhtjr1236-eng/dugout-atlas/releases/tag/v1.95)
+**This checkout is v2.0.** Public builds may differ from these sources. Check the version on the release page before installing.
 
-[What changed in v1.95](docs/PATCH_v1.95.md) · [Multilingual player search](docs/PLAYER_SEARCH_KO.md)
+[Bat Tracking](docs/BAT_TRACKING.md) · [Multilingual player search](docs/PLAYER_SEARCH_KO.md)
 
-Windows 10/11 x64 · No Python installation required
+Windows 10/11 x64 · The packaged installer does not require Python.
 
 ## Features
 
@@ -19,15 +19,13 @@ Windows 10/11 x64 · No Python installation required
 - **Offseason home:** Filter favorites by player name or team and browse saved season records. Collapse the games sidebar when it is not needed.
 - **Themes and languages:** Light and dark themes, a Neon accent, and Korean, English, and Japanese interfaces.
 
-## Install and launch
+## Run v2.0 on Windows
 
-1. Download the installer using **Windows download** above.
-2. Run `DugoutAtlas-v1.95-Setup.exe` and follow the installation wizard.
-3. Launch Dugout Atlas when installation is complete.
+- **Source:** Open the complete project folder or extract the matching source archive. With Python 3.12 or newer, run `install.bat` once, then `run.bat`. The installer script creates a virtual environment and runs the tests.
+- **Local installer:** If you have `DugoutAtlas-v2.0-Setup.exe`, close any running instance and follow the wizard. No separate Python installation is needed. User data is kept outside the program directory.
+- **Downloads:** Check [GitHub Releases](https://github.com/dhtjr1236-eng/dugout-atlas/releases) for available versions. Verify the checksum against the file from the same build. See the [packaging guide](docs/WINDOWS_PACKAGING_GUIDE_KO.md).
 
-An internet connection is required to retrieve statistics and game information. Some records or photos may be unavailable depending on data providers. Close the app before updating; the installed app keeps user data in the user folder.
-
-To run from source, extract `DugoutAtlas-v1.95-source.zip` and run `install.bat`, then `run.bat` on Windows with Python 3.12 or newer. The release also includes `DugoutAtlas-v1.95-SHA256SUMS.txt` for verifying the downloads.
+Internet access is required for live statistics, games and photos. Some records may be unavailable.
 
 ## Data and sources
 

@@ -1,10 +1,59 @@
 """Short, interruptible UI feedback. Never delays or synthesizes input actions."""
 from PyQt6.QtCore import QEvent, QEasingCurve, QPropertyAnimation, QRectF, Qt, QVariantAnimation
-from PyQt6.QtGui import QColor, QPainter, QPen
+from PyQt6.QtGui import QColor, QPainter, QPainterPath
 from PyQt6.QtCore import QObject
-from PyQt6.QtWidgets import QPushButton, QToolButton, QScrollArea, QTabBar, QTabWidget, QWidget
+from PyQt6.QtWidgets import QApplication, QPushButton, QToolButton, QScrollArea, QTabBar, QTabWidget, QWidget
 from config.preferences import read_preferences
 from config.theme_tokens import active_theme, tokens_for
+
+
+def reduced_motion() -> bool:
+    manager = getattr(QApplication.instance(), 'motion_manager', None)
+    return manager.reduced_motion() if manager is not None else read_preferences()['reduce_motion']
+
+
+def reveal_height(widget: QWidget, expanded: bool) -> None:
+    """Interruptible, in-place disclosure. Release the height cap after settling."""
+    previous = getattr(widget, '_reveal_animation', None)
+    if previous is not None:
+        previous.stop()
+        previous.deleteLater()
+    else:
+        widget._reveal_maximum = widget.maximumHeight()
+    widget._reveal_animation = None
+
+    def settle():
+        widget.setVisible(expanded)
+        widget.setMaximumHeight(widget._reveal_maximum)
+        animation = widget._reveal_animation
+        if animation is not None:
+            widget._reveal_animation = None
+            animation.deleteLater()
+
+    if reduced_motion() or not widget.window().isVisible():
+        settle()
+        return
+    start = 0 if widget.isHidden() else widget.height()
+    target = 0
+    if expanded:
+        widget.ensurePolished()
+        widget.setMaximumHeight(start)
+        widget.show()
+        target = widget.sizeHint().expandedTo(widget.minimumSizeHint()).height()
+        if widget.hasHeightForWidth():
+            target = max(target, widget.heightForWidth(widget.width()))
+        target = min(widget._reveal_maximum, target)
+    if start == target:
+        settle()
+        return
+    animation = QPropertyAnimation(widget, b'maximumHeight', widget)
+    widget._reveal_animation = animation
+    animation.setDuration(210 if expanded else 165)
+    animation.setEasingCurve(QEasingCurve.Type.OutCubic)
+    animation.setStartValue(start)
+    animation.setEndValue(target)
+    animation.finished.connect(settle)
+    animation.start()
 
 
 class _Overlay(QWidget):
@@ -46,12 +95,15 @@ class ButtonFeedback(_Overlay):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         color = QColor(tokens_for(active_theme())['--color-primary'])
-        color.setAlpha(round(32 * self.level))
+        # Tint from the press point without resizing the label or moving its hit box.
+        path = QPainterPath()
+        path.addRoundedRect(QRectF(self.rect()).adjusted(1, 1, -1, -1), 6, 6)
+        painter.setClipPath(path)
+        color.setAlpha(round(28 * self.level))
         painter.setBrush(color)
-        color.setAlpha(round(150 * min(1., self.level)))
-        painter.setPen(QPen(color, 1.2))
-        inset = 1 + min(1., self.level) * .7
-        painter.drawRoundedRect(QRectF(self.rect()).adjusted(inset,inset,-inset,-inset), 6, 6)
+        painter.setPen(Qt.PenStyle.NoPen)
+        radius = max(self.width(), self.height()) * self.level
+        painter.drawEllipse(getattr(self, 'origin', path.boundingRect().center()), radius, radius)
 
 
 class TabIndicator(_Overlay):
@@ -91,7 +143,7 @@ class TabIndicator(_Overlay):
         painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(QColor(tokens_for(active_theme())['--color-primary']))
         rect = self.position
-        painter.drawRoundedRect(QRectF(rect.left()+5,rect.bottom()-2, max(0.,rect.width()-10),2), 1, 1)
+        painter.drawRoundedRect(QRectF(rect.left()+10,rect.bottom()-3, max(0.,rect.width()-20),3), 1.5, 1.5)
 
 
 class MotionManager(QObject):
@@ -113,6 +165,10 @@ class MotionManager(QObject):
 
     def refresh_preferences(self):
         self._reduced = read_preferences()['reduce_motion']
+        for window in self.app.topLevelWidgets():
+            companion = getattr(window, 'loading_companion', None)
+            if companion is not None:
+                companion.refresh_theme_style()
         if self.reduced_motion():
             for widget in self.app.allWidgets():
                 if isinstance(widget, ButtonFeedback):
@@ -123,6 +179,10 @@ class MotionManager(QObject):
                 animation = getattr(widget, '_smooth_scroll', None)
                 if animation is not None:
                     animation.stop()
+                for name in ('_reveal_animation', '_sidebar_animation'):
+                    transition = getattr(widget, name, None)
+                    if transition is not None and transition.state() == transition.State.Running:
+                        transition.setCurrentTime(transition.duration())
 
     def eventFilter(self, widget, event):
         kind = event.type()
@@ -152,6 +212,9 @@ class MotionManager(QObject):
                 overlay = ButtonFeedback(widget)
                 widget._button_feedback = overlay
             pressed = kind in (QEvent.Type.MouseButtonPress,QEvent.Type.KeyPress)
+            if pressed:
+                overlay.origin = (event.position() if kind == QEvent.Type.MouseButtonPress
+                                  else QRectF(widget.rect()).center())
             target = 1. if pressed else .35 if kind == QEvent.Type.Enter or (kind in (QEvent.Type.MouseButtonRelease,QEvent.Type.KeyRelease) and widget.underMouse()) else 0.
             overlay.target(target, 80 if pressed else 160, not self.reduced_motion())
         elif isinstance(widget, QTabWidget) and kind == QEvent.Type.Show:
@@ -194,6 +257,8 @@ class MotionManager(QObject):
             target = animation.endValue() if animation.state() == animation.State.Running else current
             animation.stop()
             target = max(bar.minimum(), min(bar.maximum(), round(target - event.angleDelta().y()/120 * bar.singleStep()*3)))
+            if current == target:
+                return False  # Allow a parent viewport to take over at the edge.
             animation.setStartValue(current)
             animation.setEndValue(target)
             animation.start()

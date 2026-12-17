@@ -5,7 +5,10 @@ import threading
 from pathlib import Path
 from typing import Any
 
+from cache.json_cache import atomic_json
 from config.settings import DATA_DIR
+
+_FAVORITES_LOCK = threading.RLock()
 
 
 class FavoritesService:
@@ -13,7 +16,7 @@ class FavoritesService:
 
     def __init__(self, path: Path | None = None) -> None:
         self.path = Path(path or (DATA_DIR / "favorites.json"))
-        self._lock = threading.RLock()
+        self._lock = _FAVORITES_LOCK
         self.path.parent.mkdir(parents=True, exist_ok=True)
 
     @staticmethod
@@ -43,12 +46,7 @@ class FavoritesService:
             }
 
     def _save(self, payload: dict[str, list[dict[str, Any]]]) -> None:
-        temp = self.path.with_suffix(".tmp")
-        temp.write_text(
-            json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True),
-            encoding="utf-8",
-        )
-        temp.replace(self.path)
+        atomic_json(self.path, payload, indent=2, sort_keys=True)
 
     def _toggle(self, bucket: str, item: dict[str, Any]) -> bool:
         item_id = self._id(item)

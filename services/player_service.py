@@ -5,14 +5,14 @@ import logging
 from contextlib import contextmanager
 from contextvars import ContextVar
 from copy import deepcopy
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from datetime import UTC, datetime
 from typing import Any, Callable
 
 import pandas as pd
 
 from database.sqlite_manager import SQLiteManager
-from models.player import PlayerBundle, PlayerProfile
+from models.player import PlayerBundle, PlayerProfile, season_roles
 from services.bref_service import BaseballReferenceService
 from services.fangraphs_service import FanGraphsService
 from services.freshness import source_ttl_days
@@ -61,17 +61,40 @@ class PlayerService:
         if profile.id != player_id or version != stamp("MLB"):
             raise ValueError("The requested MLB player changed during loading")
         self.db.upsert_player(player_id, asdict(profile))
-        pitcher = profile.is_pitcher
-        group = "pitching" if pitcher else "hitting"
 
-        bundle = PlayerBundle(profile=profile)
-        try:
-            bundle.basic = await shared_async(
+        async def load_stat(group):
+            return await shared_async(
                 self, "MLB", ("season", player_id, season, group, "R"),
                 lambda: self.mlb_api.get_player_season_stats(player_id, season, group),
             )
-        except Exception as exc:
-            bundle.errors.append(f"MLB basic stats: {exc}")
+
+        groups = {"batter": "hitting", "pitcher": "pitching"}
+        requested = tuple(groups) if profile.is_two_way else season_roles(profile.position)
+        results = await asyncio.gather(*(load_stat(groups[r]) for r in requested), return_exceptions=True)
+        stats, errors = {}, []
+        for role, result in zip(requested, results, strict=True):
+            if isinstance(result, asyncio.CancelledError):
+                raise result
+            if isinstance(result, Exception):
+                errors.append(f"MLB basic stats ({groups[role]}): {result}")
+            elif result:
+                stats[role] = result
+        roles = season_roles(profile.position, hitting="batter" in stats, pitching="pitcher" in stats)
+        bundles = [
+            PlayerBundle(profile=replace(profile, active_role=role) if profile.is_two_way else profile,
+                         season=season, basic=stats.get(role, {}), errors=errors.copy())
+            for role in roles
+        ]
+        await asyncio.gather(*(self._load_role(b, _observer.get() if i == 0 else None)
+                               for i, b in enumerate(bundles)))
+        if len(bundles) == 2:
+            bundles[0].alternate_role = bundles[1]
+        return bundles[0]
+
+    async def _load_role(self, bundle: PlayerBundle, callback: Callable | None) -> None:
+        profile = bundle.profile
+        player_id, season = profile.id, bundle.season
+        pitcher = profile.is_pitcher
 
         # pybaseball functions are blocking. Offload each source to a thread.
         tasks: list[tuple[str, Callable[[], Any]]] = []
@@ -142,7 +165,6 @@ class PlayerService:
                 ]
             )
 
-        callback = _observer.get()
         states = {name: "loading" for name, _ in tasks}
         states["MLB"] = "failed" if bundle.errors else "ok" if bundle.basic else "empty"
 
@@ -166,7 +188,6 @@ class PlayerService:
 
         publish()
         await asyncio.gather(*(fetch(name, func) for name, func in tasks))
-        return bundle
 
     def get_fangraphs_trend(
         self,

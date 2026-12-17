@@ -4,25 +4,28 @@ from config.i18n import tr
 from config.paths import resource_path
 
 from PyQt6.QtCore import QDate, QUrl, QTimer, Qt, pyqtSignal, QVariantAnimation, QEasingCurve
-from PyQt6.QtGui import QDesktopServices, QPixmap
+from PyQt6.QtGui import QDesktopServices, QIcon, QKeySequence, QPixmap, QShortcut
 from PyQt6.QtWidgets import (
     QDateEdit,
     QFileDialog,
+    QFrame,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
     QListWidget,
     QListWidgetItem,
     QMainWindow,
     QMessageBox,
     QPushButton,
     QSplitter,
+    QStackedWidget,
     QStatusBar,
-    QTabWidget,
     QVBoxLayout,
     QWidget,
 )
 
 from config.settings import SETTINGS
+from config.theme_tokens import active_theme, tokens_for
 from models.game import GameDetail, GameSummary
 from models.player import PlayerBundle
 from ui.compare_view import CompareView
@@ -32,6 +35,9 @@ from ui.home_view import HomeView
 from ui.league_view import LeagueView
 from ui.lineup_view import LineupView
 from ui.player_view import PlayerView
+from ui.motion import reduced_motion, reveal_height
+from ui.scorebook import GameRows, LoadingCompanion, WorkspaceTabs, line_icon
+from ui.source_guide import SourceGuide
 
 
 class MainWindow(QMainWindow):
@@ -53,34 +59,59 @@ class MainWindow(QMainWindow):
 
         central = QWidget()
         root = QVBoxLayout(central)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(0)
         self.setCentralWidget(central)
 
-        top = QHBoxLayout()
+        toolbar = QFrame()
+        toolbar.setObjectName('commandBar')
+        top = QHBoxLayout(toolbar)
+        top.setContentsMargins(16, 10, 16, 10)
+        top.setSpacing(8)
+        root.addWidget(toolbar)
+        self.identity = QStackedWidget()
+        self.identity.setFixedSize(44, 44)
         self.brand_logo = QLabel()
         self.brand_logo.setAccessibleName(SETTINGS.app_name)
-        self.brand_logo.setToolTip(SETTINGS.app_name)
+        self.brand_logo.setToolTip(self.windowTitle())
         self.brand_logo.setAlignment(Qt.AlignmentFlag.AlignCenter)
         original = QPixmap(str(resource_path("config", "brand_logo.png")))
-        if original.isNull():
-            self.brand_logo.setText(SETTINGS.app_name)
-            self.brand_logo.setObjectName("title")
-        else:
-            # Display the wordmark region; the supplied square PNG stays unchanged.
-            wordmark = original.copy(100, 430, 1056, 380)
-            pixmap = wordmark.scaled(360, 130, Qt.AspectRatioMode.KeepAspectRatio,
-                                    Qt.TransformationMode.SmoothTransformation)
-            pixmap.setDevicePixelRatio(2.0)
+        if not original.isNull():
+            mark = original.copy(108, 438, 362, 364)
+            self.setWindowIcon(QIcon(mark))
+            pixmap = mark.scaled(120, 120, Qt.AspectRatioMode.KeepAspectRatio,
+                                 Qt.TransformationMode.SmoothTransformation)
+            pixmap.setDevicePixelRatio(3.)
             self.brand_logo.setPixmap(pixmap)
-            self.brand_logo.setFixedSize(192, 76)
-            self.brand_logo.setStyleSheet(
-                "background-color: #F7F9FC; border: 1px solid #D9E1EC; "
-                "border-radius: 10px; padding: 5px;"
-            )
-        top.addWidget(self.brand_logo)
-        top.addStretch()
+        self.loading_companion = LoadingCompanion()
+        self.identity.addWidget(self.brand_logo)
+        self.identity.addWidget(self.loading_companion)
+        top.addWidget(self.identity)
+        brand = QLabel(SETTINGS.app_name)
+        brand.setObjectName('wordmark')
+        brand.setToolTip(self.windowTitle())
+        top.addWidget(brand)
+        top.addSpacing(12)
+        self.games_sidebar_button = QPushButton()
+        self.games_sidebar_button.setObjectName('sidebarToggle')
+        self.games_sidebar_button.setCheckable(True)
+        self._update_sidebar_label(False)
+        top.addWidget(self.games_sidebar_button)
+        top.addSpacing(8)
         self.search = PlayerSearchBox()
-        self.search.setMinimumWidth(320)
-        top.addWidget(self.search)
+        self.search.setObjectName('globalSearch')
+        self.search.setClearButtonEnabled(True)
+        self.search.setMinimumWidth(160)
+        self.search_icon = self.search.addAction(QIcon(), QLineEdit.ActionPosition.LeadingPosition)
+        self.search_icon.setEnabled(False)
+        self._label_search()
+        top.addWidget(self.search, 1)
+        top.addSpacing(8)
+        self.bref_button = QPushButton(tr('Data Sources'))
+        self.bref_button.setCheckable(True)
+        self.bref_button.setToolTip(tr('View player sources or import a B-Ref file.'))
+        self.bref_button.setAccessibleDescription(self.bref_button.toolTip())
+        top.addWidget(self.bref_button)
         self.bref_download_button = QPushButton(tr("B-Ref 다운로드"))
         self.bref_download_button.setToolTip(
             tr("Open Baseball-Reference official WAR downloads in your normal browser.")
@@ -90,69 +121,113 @@ class MainWindow(QMainWindow):
             tr("Import an official war_archive ZIP or war_daily_bat/pitch TXT/CSV file.")
         )
         self.refresh_button = QPushButton(tr("새로고침"))
-        self.refresh_button.setToolTip(tr("현재 경기와 선택한 선수 데이터를 다시 조회"))
+        self.refresh_button.setToolTip(tr("현재 경기와 선택한 선수 데이터를 다시 조회") + '  (F5)')
+        self.refresh_shortcut = QShortcut(QKeySequence('F5'), self)
+        self.refresh_shortcut.activated.connect(self.refresh_button.click)
+        top.addWidget(self.refresh_button)
         self.settings_button = QPushButton(tr("Settings"))
         self.settings_button.setAccessibleName(tr("Settings"))
         self.settings_button.clicked.connect(self.settings_requested)
         top.addWidget(self.settings_button)
-        root.addLayout(top)
-        actions = QHBoxLayout()
-        actions.addStretch()
-        actions.addWidget(self.bref_download_button)
-        actions.addWidget(self.bref_import_button)
-        actions.addWidget(self.refresh_button)
-        self.games_sidebar_button = QPushButton(tr('Hide games sidebar'))
-        self.games_sidebar_button.setCheckable(True)
-        self.games_sidebar_button.setAccessibleDescription(tr('Show or hide the dates and games sidebar.'))
-        actions.addWidget(self.games_sidebar_button)
-        root.addLayout(actions)
+        self.search_shortcut = QShortcut(QKeySequence('Ctrl+K'), self)
+        self.search_shortcut.activated.connect(self._focus_search)
+        self.bref_drawer = SourceGuide(self.bref_download_button, self.bref_import_button)
+        self.bref_import_button.setProperty('primary', True)
+        self.bref_drawer.hide()
+        self.bref_button.toggled.connect(self._toggle_reference)
+        root.addWidget(self.bref_drawer)
 
         splitter = QSplitter()
+        splitter.setObjectName('workspaceSplit')
+        splitter.setHandleWidth(4)
         self.games_splitter = splitter
         root.addWidget(splitter, 1)
 
-        left = QWidget()
+        left = QFrame()
+        left.setObjectName('gamesSidebar')
         self.games_sidebar = left
         left_layout = QVBoxLayout(left)
-        date_row = QHBoxLayout()
-        self.date_edit = QDateEdit(QDate.currentDate())
-        self.date_edit.setCalendarPopup(True)
+        left_layout.setContentsMargins(14, 10, 12, 12)
+        left_layout.setSpacing(8)
+        heading = QHBoxLayout()
+        self.games_heading = QLabel(tr("Games"))
+        self.games_heading.setObjectName('scheduleHeading')
+        heading.addWidget(self.games_heading)
+        heading.addStretch()
         self.today_button = QPushButton(tr("Today"))
-        date_row.addWidget(self.date_edit)
-        date_row.addWidget(self.today_button)
+        self.today_button.setObjectName('today')
+        heading.addWidget(self.today_button)
+        left_layout.addLayout(heading)
+        date_row = QHBoxLayout()
+        date_row.setSpacing(4)
+        self.date_edit = QDateEdit(QDate.currentDate())
+        self.date_edit.setDisplayFormat('yyyy-MM-dd')
+        self.date_edit.setAccessibleName(tr('Game date'))
+        self.date_edit.setCalendarPopup(True)
+        self.previous_day = QPushButton()
+        self.next_day = QPushButton()
+        for button, label, delta in ((self.previous_day, 'Previous day', -1), (self.next_day, 'Next day', 1)):
+            button.setAccessibleName(tr(label))
+            button.setToolTip(tr(label))
+            button.setObjectName('stepDay')
+            button.clicked.connect(lambda _checked, d=delta: self.date_edit.setDate(self.date_edit.date().addDays(d)))
+        date_row.addWidget(self.previous_day)
+        date_row.addWidget(self.date_edit, 1)
+        date_row.addWidget(self.next_day)
         left_layout.addLayout(date_row)
-        left_layout.addWidget(QLabel(tr("Games")))
         self.game_list = QListWidget()
+        self.game_list.setObjectName('games')
+        self.game_list.setAccessibleName(tr('Games'))
+        self.game_list.setMouseTracking(True)
+        self.game_list.setVerticalScrollMode(QListWidget.ScrollMode.ScrollPerPixel)
+        self.game_list.setItemDelegate(GameRows(self.game_list))
+        self.game_list.setUniformItemSizes(True)
+        self.game_list.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.no_games = QLabel(tr('No MLB games found for this date'))
+        self.no_games.setObjectName('subtitle')
+        self.no_games.setWordWrap(True)
+        self.no_games.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.no_games.hide()
+        QVBoxLayout(self.game_list.viewport()).addWidget(self.no_games)
         left_layout.addWidget(self.game_list, 1)
         splitter.addWidget(left)
 
-        self.tabs = QTabWidget()
+        self.tabs = WorkspaceTabs()
+        self.tabs.setObjectName('workspace')
+        self.tabs.tabBar().setObjectName('sections')
+        self.tabs.tabBar().setCursor(Qt.CursorShape.PointingHandCursor)
         self.home_view = HomeView()
         self.game_view = GameView()
         self.lineup_view = LineupView()
         self.player_view = PlayerView()
         self.compare_view = CompareView()
         self.league_view = LeagueView()
+        self.tabs.addTab(self.home_view, tr("Home"))
         self.tabs.addTab(self.game_view, tr("Gameday"))
         self.tabs.addTab(self.lineup_view, tr("Lineups"))
         self.tabs.addTab(self.player_view, tr("Player"))
         self.tabs.addTab(self.compare_view, tr("Compare"))
         self.tabs.addTab(self.league_view, tr("Standings"))
-        self.tabs.addTab(self.home_view, tr("Home"))
         self.tabs.setCurrentWidget(self.home_view)
         splitter.addWidget(self.tabs)
         splitter.setSizes([330, 1110])
+        splitter.setCollapsible(1, False)
         self.games_sidebar_button.toggled.connect(self._toggle_games_sidebar)
+        self.refresh_theme_style()
 
         self.setStatusBar(QStatusBar())
         self.statusBar().showMessage(tr("Ready"))
 
         self.game_list.currentRowChanged.connect(self._on_game_row)
+        self.game_list.itemActivated.connect(lambda _item: self.tabs.setCurrentWidget(self.game_view))
         self.date_edit.dateChanged.connect(self._on_date_changed)
         self.today_button.clicked.connect(lambda: self.date_edit.setDate(QDate.currentDate()))
         self.search.search_requested.connect(self.search_requested)
         self.search.player_selected.connect(self.search_player_selected)
         self.game_view.player_selected.connect(self._open_game_player)
+        self.game_view.date_focus_requested.connect(self._focus_date)
+        self.game_view.clear_game()
+        self.lineup_view.clear_game()
         self.lineup_view.player_clicked.connect(self._open_game_player)
         self.league_view.refresh_requested.connect(self.league_refresh_requested)
         self.league_view.team_selected.connect(self.team_stats_requested)
@@ -162,14 +237,53 @@ class MainWindow(QMainWindow):
         self.compare_view.advanced_compare_requested.connect(self._open_advanced_compare)
 
         self.home_view.navigate_requested.connect(self._navigate_home)
+        self.home_view.game_requested.connect(lambda: self.tabs.setCurrentWidget(self.game_view))
+        self.home_view.schedule_changed.connect(self.game_view.set_schedule_state)
 
         from ui.window_sizing import compact_main_window
         compact_main_window(self, 1440, 900)
 
+    def _label_search(self):
+        label = tr("Search player (e.g. Judge)")
+        self.search.setAccessibleName(label)
+        self.search.setPlaceholderText(f'{label}   ·   Ctrl+K')
+
+    def _focus_search(self):
+        self.search.setFocus(Qt.FocusReason.ShortcutFocusReason)
+        self.search.selectAll()
+
+    def _focus_date(self):
+        if self.games_sidebar_button.isChecked():
+            self.games_sidebar_button.setChecked(False)
+        elif not self.games_splitter.sizes()[0]:
+            self.games_splitter.setSizes([300, max(1, self.games_splitter.width() - 300)])
+        self.date_edit.setFocus(Qt.FocusReason.ShortcutFocusReason)
+
+    def set_request_count(self, count: int) -> None:
+        self.loading_companion.set_count(max(0, count))
+        self.identity.setCurrentWidget(self.loading_companion if count > 0 else self.brand_logo)
+
+    def refresh_theme_style(self):
+        color = tokens_for(active_theme())['--color-text-muted']
+        self.search_icon.setIcon(line_icon('search', color))
+        for button, glyph in ((self.settings_button, 'settings'), (self.refresh_button, 'refresh'),
+                              (self.games_sidebar_button, 'sidebar'), (self.previous_day, 'prev'),
+                              (self.next_day, 'next'), (self.bref_button, 'up' if self.bref_button.isChecked() else 'down')):
+            button.setIcon(line_icon(glyph, color))
+
+    def _toggle_reference(self, expanded: bool):
+        color = tokens_for(active_theme())['--color-text-muted']
+        self.bref_button.setIcon(line_icon('up' if expanded else 'down', color))
+        reveal_height(self.bref_drawer, expanded)
+
+    def _update_sidebar_label(self, hidden: bool):
+        text = tr('Show games sidebar' if hidden else 'Hide games sidebar')
+        self.games_sidebar_button.setToolTip(text)
+        self.games_sidebar_button.setAccessibleName(text)
+        self.games_sidebar_button.setAccessibleDescription(tr('Show or hide the dates and games sidebar.'))
+
     def _toggle_games_sidebar(self, hidden: bool) -> None:
-        self.games_sidebar_button.setText(tr('Show games sidebar' if hidden else 'Hide games sidebar'))
-        from config.preferences import read_preferences
-        from PyQt6.QtWidgets import QApplication
+        self._update_sidebar_label(hidden)
         old = getattr(self, '_sidebar_animation', None)
         running = old is not None and old.state() == old.State.Running
         sizes = self.games_splitter.sizes()
@@ -184,9 +298,7 @@ class MainWindow(QMainWindow):
             self.games_sidebar.show()
             self.games_splitter.setSizes([0, max(1, self.games_splitter.width())])
         target = 0 if hidden else getattr(self, '_games_sidebar_width', 330)
-        motion = getattr(QApplication.instance(), 'motion_manager', None)
-        reduced = motion.reduced_motion() if motion is not None else read_preferences().get('reduce_motion', False)
-        if reduced or not self.isVisible():
+        if reduced_motion() or not self.isVisible():
             self.games_splitter.setSizes([target, max(1, self.games_splitter.width() - target)])
             self.games_sidebar.setVisible(not hidden)
             return
@@ -207,8 +319,11 @@ class MainWindow(QMainWindow):
         animation.start()
 
     def retranslate(self) -> None:
-        self.games_sidebar_button.setText(tr('Show games sidebar' if self.games_sidebar_button.isChecked() else 'Hide games sidebar'))
-        self.games_sidebar_button.setAccessibleDescription(tr('Show or hide the dates and games sidebar.'))
+        self._update_sidebar_label(self.games_sidebar_button.isChecked())
+        self._label_search()
+        self.games_heading.setText(tr('Games') + (f'  {len(self._games)}' if self._games else ''))
+        self.loading_companion.refresh_theme_style()
+        self.game_list.viewport().update()
         self.home_view.retranslate()
         self.player_view.portrait.retranslate()
 
@@ -223,8 +338,10 @@ class MainWindow(QMainWindow):
         elif destination == 'compare':
             self.tabs.setCurrentWidget(self.compare_view)
         elif destination == 'standings':
+            already_current = self.tabs.currentWidget() is self.league_view
             self.tabs.setCurrentWidget(self.league_view)
-            controller.load_league()
+            if already_current or self.league_view.displayed_season == season:
+                controller.load_league()
         elif destination == 'race':
             self._open_advanced_compare()
             advanced = getattr(self, '_advanced_compare_window', None)
@@ -233,10 +350,13 @@ class MainWindow(QMainWindow):
 
     def set_games(self, games: list[GameSummary]) -> None:
         current_pk = None
+        scroll = self.game_list.verticalScrollBar().value()
         current_row = self.game_list.currentRow()
         if 0 <= current_row < len(self._games):
             current_pk = self._games[current_row].game_pk
         self._games = games
+        self.no_games.setVisible(not games)
+        self.games_heading.setText(tr('Games') + (f'  {len(games)}' if games else ''))
         self.game_list.clear()
         select_row = -1
         for index, game in enumerate(games):
@@ -244,19 +364,24 @@ class MainWindow(QMainWindow):
             home_score = "–" if game.home.score is None else str(game.home.score)
             inning = f" | {game.inning_state} {game.inning}" if game.inning else ""
             text = (
-                f"{game.matchup}\n"
-                f"{game.away.abbreviation or game.away.name} {away_score}   "
+                f"{game.away.abbreviation or game.away.name} {away_score}\n"
                 f"{game.home.abbreviation or game.home.name} {home_score}\n"
                 f"{game.detailed_status}{inning}"
             )
-            item = QListWidgetItem(tr(text))
-            item.setToolTip(tr(game.venue))
-            self.game_list.addItem(tr(item))
+            item = QListWidgetItem(text)
+            item.setData(Qt.ItemDataRole.UserRole, game)
+            item.setToolTip('\n'.join(filter(None, (game.matchup, tr(game.detailed_status) + inning, game.venue))))
+            self.game_list.addItem(item)
             if game.game_pk == current_pk:
                 select_row = index
         if games:
             self.game_list.setCurrentRow(select_row if select_row >= 0 else 0)
+            if select_row >= 0:
+                self.game_list.verticalScrollBar().setValue(scroll)
         else:
+            self.home_view.set_game_detail(None)
+            self.game_view.clear_game()
+            self.lineup_view.clear_game()
             self.statusBar().showMessage(tr("No MLB games found for this date"))
 
     def _open_game_player(self, mlbam_id: int) -> None:
@@ -281,9 +406,11 @@ class MainWindow(QMainWindow):
     def show_player(self, bundle: PlayerBundle) -> None:
         # Navigation is an explicit selection action, never a worker-completion side effect.
         self.player_view.set_bundle(bundle)
+        self.bref_drawer.bind(bundle)
         self.search.update_selected_name(bundle.profile.id, bundle.profile.full_name)
 
     def show_player_loading(self, player_id: int) -> None:
+        self.bref_drawer.bind(None)
         self.player_view.set_loading(player_id)
         self.tabs.setCurrentWidget(self.player_view)
 
@@ -318,7 +445,7 @@ class MainWindow(QMainWindow):
     def _choose_bref_import(self) -> None:
         path, _selected_filter = QFileDialog.getOpenFileName(
             self,
-            "Import Baseball-Reference WAR data",
+            tr("Import Baseball-Reference WAR data"),
             "",
             "B-Ref WAR files (*.zip *.txt *.csv);;ZIP files (*.zip);;Text/CSV (*.txt *.csv);;All files (*.*)",
         )
@@ -332,28 +459,43 @@ class MainWindow(QMainWindow):
     def _on_date_changed(self, qdate: QDate) -> None:
         self.date_changed.emit(qdate.toString("yyyy-MM-dd"))
 
-    def closeEvent(self, event) -> None:
-        controller = getattr(self, 'controller', None)
+    def begin_shutdown(self) -> None:
+        """Stop new work before waiting for existing threads to finish."""
+        if getattr(self, "_closing", False):
+            return
+        self._closing = True
+        controller = getattr(self, "controller", None)
         if controller is not None:
-            controller.refresh_timer.stop()
-            controller.player_refresh_timer.stop()
-            if controller._threads:
-                event.ignore()
-                QTimer.singleShot(100, self.close)
-                return
+            controller.shutdown()
         advanced = getattr(self, "_advanced_compare_window", None)
         if advanced is not None:
-            advanced.race.cancel()
-            demo = advanced.race._demo_window
-            if demo is not None:
-                demo.cancel()
-            pending = bool(advanced._threads or advanced.race._workers or advanced.race._image_workers or (demo and demo._workers))
-            if pending:
-                # Let queued finished signals clean up QThreads without blocking Qt.
-                event.ignore()
-                QTimer.singleShot(100, self.close)
-                return
+            advanced._closing = True
+            for race in (advanced.race, advanced.race._demo_window):
+                if race is not None:
+                    race._image_generation += 1
+                    race.cancel()
             advanced.close()
+        from workers.qt_worker import TaskThread
+        for thread in self.findChildren(TaskThread):
+            thread.cancel()
+
+    def _close_when_idle(self) -> None:
+        from workers.qt_worker import TaskThread
+        if not any(worker.isRunning() for worker in self.findChildren(TaskThread)):
+            self.close()
+
+    def closeEvent(self, event) -> None:
+        from workers.qt_worker import TaskThread
+        self.begin_shutdown()
+        # Connect before testing isRunning so a racing finish cannot go unnoticed.
+        if not getattr(self, "_waiting_for_threads", False):
+            self._waiting_for_threads = True
+            for thread in self.findChildren(TaskThread):
+                thread.finished.connect(self._close_when_idle)
+        if any(worker.isRunning() for worker in self.findChildren(TaskThread)):
+            self.setEnabled(False)
+            event.ignore()
+            return
         super().closeEvent(event)
 
 # Dugout Atlas

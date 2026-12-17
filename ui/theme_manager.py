@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from config.i18n import tr
+from config.paths import resource_path
 
 import re
 from config.preferences import read_preferences
@@ -21,6 +22,10 @@ from config.theme_tokens import (
 
 THEME_STORAGE_KEY = "dugout-atlas-theme"
 ACCENT_STORAGE_KEY = "dugout-atlas-accent"
+_ICONS = {
+    f"--chevron-{direction}": resource_path("config", f"chevron_{direction}.svg").as_posix()
+    for direction in ("up", "down")
+}
 
 class ThemeManager:
     """Dugout Atlas의 PyQt6 전역 Light/Dark 테마를 관리한다."""
@@ -145,12 +150,21 @@ class ThemeManager:
         set_active_accent(self.current_accent)
         self.apply(self.current_theme, animate=animate)
 
+    def set_appearance(self, theme: ThemeName, accent: str, *, save: bool = False) -> None:
+        """Preview the dialog's complete palette without writing a transient choice."""
+        self.current_accent = accent if accent in ACCENT_OVERRIDES else 'blue'
+        if save:
+            self.settings.setValue(THEME_STORAGE_KEY, theme)
+            self.settings.setValue(ACCENT_STORAGE_KEY, self.current_accent)
+            self.settings.sync()
+        self.apply(theme, animate=False)
+
     def _tokens(self, theme: ThemeName) -> dict[str, str]:
         return tokens_for(theme, self.current_accent)
 
     def _render(self, tokens: dict[str, str]) -> str:
         rendered = self.template
-        for key, value in tokens.items():
+        for key, value in (tokens | _ICONS).items():
             rendered = rendered.replace(f"{{{{{key}}}}}", value)
         rendered = re.sub(r"font-size:\s*([\d.]+)pt", lambda match:
                           f"font-size: {float(match[1]) * self.font_scale / 100:.2f}pt", rendered)

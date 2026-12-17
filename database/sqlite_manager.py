@@ -26,7 +26,20 @@ class SQLiteManager:
         from config.paths import ensure_directory
         ensure_directory(self.db_path.parent)
         self.schema_path = Path(schema_path)
-        self.initialize()
+        self.recovered_from: Path | None = None
+        try:
+            self.initialize()
+        except sqlite3.DatabaseError as exc:
+            # Busy, locked, read-only, full disks and schema errors are NOT corruption.
+            code = getattr(exc, "sqlite_errorcode", 0) or 0
+            if code & 0xff not in {sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB}:
+                raise
+            # Leave the original (including WAL/SHM) in place for manual recovery.
+            # Reuse a stable sibling on subsequent launches rather than accumulating copies.
+            self.recovered_from = self.db_path
+            self.db_path = self.db_path.with_stem(self.db_path.stem + ".recovery")
+            LOGGER.warning("Original SQLite cache is damaged; using a separate recovery cache")
+            self.initialize()
 
     @contextmanager
     def connection(self) -> Iterator[sqlite3.Connection]:

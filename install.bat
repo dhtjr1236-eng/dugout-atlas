@@ -15,13 +15,14 @@ if errorlevel 1 (
 )
 
 call .venv\Scripts\activate.bat
+if errorlevel 1 goto :error
 python -m pip install --upgrade pip setuptools wheel
 if errorlevel 1 goto :error
 
-python -m pip install -r requirements.txt -c constraints-release.txt
+python -m pip install -r requirements-test.txt -c constraints-release.txt
 if errorlevel 1 goto :error
 
-python -m compileall -q .
+python -m compileall -q main.py diagnose_sources.py cache\__init__.py cache\file_cache.py cache\json_cache.py charts config controllers database models services ui workers tests tools\installer
 if errorlevel 1 goto :error
 
 python -m pytest -q

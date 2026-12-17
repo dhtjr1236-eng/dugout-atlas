@@ -1,15 +1,17 @@
 from __future__ import annotations
 
 from services.player_name_localization import localized_player_name, localized_player_team
-from config.i18n import tr, tr_list
+from config.i18n import bind_translation, tr, tr_list
+from config.theme_tokens import active_theme, tokens_for
 
 import html
+from datetime import UTC, datetime
 import math
 from typing import Any
 
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
 from matplotlib.figure import Figure
-from PyQt6.QtCore import QEvent, pyqtSignal
+from PyQt6.QtCore import QEvent, Qt, pyqtSignal
 from PyQt6.QtWidgets import (
     QComboBox,
     QGridLayout,
@@ -30,12 +32,17 @@ from charts.batter_charts import (
     exit_velocity_distribution,
     hard_hit_percentage,
 )
-from charts.pitcher_charts import pitch_usage, run_value, velocity_history, whiff_by_pitch
+from charts.pitcher_charts import run_value, velocity_history, whiff_by_pitch
 from charts.smooth_spline_chart import ModernSplineChart
 from models.player import PlayerBundle
-from services.stat_rules import pitcher_rate
+from services.stat_rules import finite, points
+from ui.source_guide import safe_source_url
+from ui.widgets.player_record import (
+    SeasonBook, available_bundle, display_metric, pitch_distribution, savant_readings,
+)
 from ui.components import StatCard, HudPanel
 from ui.components.profile_portrait import ProfilePortrait
+from ui.components.bat_tracking import BatTrackingPanel
 from ui.widgets.metric_grid import MetricGrid, format_value
 from ui.pitch_analysis_view import PitchAnalysisView
 from ui.widgets.player_presentation import ActivePageTabs, WarCard, fit_table
@@ -43,6 +50,7 @@ from ui.widgets.player_presentation import ActivePageTabs, WarCard, fit_table
 
 class PlayerView(QWidget):
     progress = pyqtSignal(object)
+    role_requested = pyqtSignal(bool)
     pitch_analysis_requested = pyqtSignal()
     trend_period_changed = pyqtSignal(str)
     trend_season_changed = pyqtSignal(int)
@@ -63,12 +71,16 @@ class PlayerView(QWidget):
         super().__init__()
         self._bundle: PlayerBundle | None = None
         self._war_pending = False
+        self._profile_season: int | None = None
         self._trend_rows: list[dict[str, Any]] = []
         self._pitcher_period_payload: dict[str, Any] = {}
+        self._chart_statcast: dict[str, Any] = {}
+        self._chart_statcast_season: int | None = None
 
         self.setObjectName("playerPage")
         self.setStyleSheet("QWidget#playerPage QGroupBox QLabel { background: transparent; }")
         root = QVBoxLayout(self)
+        root.setContentsMargins(0, 0, 0, 0)
         self.preview = QLabel()
         self.preview.setWordWrap(True)
         self.preview.setMargin(20)
@@ -80,6 +92,8 @@ class PlayerView(QWidget):
         scroll.setWidgetResizable(True)
         self.content = QWidget()
         self.layout = QVBoxLayout(self.content)
+        self.layout.setContentsMargins(14, 12, 14, 12)
+        self.layout.setSpacing(10)
         self.layout.setSizeConstraint(QLayout.SizeConstraint.SetMinimumSize)
 
         self.name_label = QLabel(tr("Select a player"))
@@ -89,10 +103,12 @@ class PlayerView(QWidget):
         self.name_label.setWordWrap(True)
         self.name_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.profile_label.setWordWrap(True)
+        self.name_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.profile_label.setTextFormat(Qt.TextFormat.PlainText)
         self.hero = HudPanel()
         self.hero_grid = QGridLayout(self.hero)
-        self.hero_grid.setContentsMargins(22, 22, 22, 22)
-        self.hero_grid.setSpacing(20)
+        self.hero_grid.setContentsMargins(16, 12, 16, 12)
+        self.hero_grid.setSpacing(12)
         self.identity = QWidget()
         self.identity.setObjectName('hudContent')
         identity_row = QHBoxLayout(self.identity)
@@ -100,11 +116,24 @@ class PlayerView(QWidget):
         self.portrait = ProfilePortrait()
         identity_row.addWidget(self.portrait)
         self.identity_layout = QVBoxLayout()
-        self.profile_heading = QLabel(tr('01 / PLAYER PROFILE'))
+        self.identity_layout.setSpacing(4)
+        self.profile_heading = QLabel(tr('Player profile'))
         self.profile_heading.setObjectName('hudEyebrow')
         self.identity_layout.addWidget(self.profile_heading)
         self.identity_layout.addWidget(self.name_label)
         self.identity_layout.addWidget(self.profile_label)
+        self.role_selector = QComboBox()
+        self.role_selector.addItem(tr("Batting"), False)
+        self.role_selector.addItem(tr("Pitching"), True)
+        self.role_selector.activated.connect(
+            lambda index: self.role_requested.emit(bool(self.role_selector.itemData(index))))
+        self.identity_layout.addWidget(self.role_selector)
+        self.role_selector.hide()
+        self.two_way_note = QLabel()
+        self.two_way_note.setObjectName("subtitle")
+        self.two_way_note.setWordWrap(True)
+        self.identity_layout.addWidget(self.two_way_note)
+        self.two_way_note.hide()
         identity_row.addLayout(self.identity_layout, 1)
         self.hero_grid.addWidget(self.identity, 0, 0)
         self.layout.addWidget(self.hero)
@@ -114,7 +143,7 @@ class PlayerView(QWidget):
         self.summary_container.setObjectName('hudContent')
         self.summary_container.setLayout(self.summary_grid)
         self.summary_grid.setContentsMargins(0, 0, 0, 0)
-        self.summary_grid.setSpacing(12)
+        self.summary_grid.setSpacing(6)
         self.war_card = WarCard()
         self.summary_cards = [
             StatCard(tr("OPS"), "—", "", ""),
@@ -126,18 +155,21 @@ class PlayerView(QWidget):
             self.summary_grid.addWidget(card, column // 2, column % 2)
         self.hero_grid.addWidget(self.summary_container, 0, 1)
         self.hero_grid.setColumnStretch(0, 1)
-        self.hero_grid.setColumnStretch(1, 1)
         self._summary_columns = 2
         self._hero_stacked = False
+        self.hero_grid.setColumnStretch(1, 2)
+        self.analysis_panel = SeasonBook()
+        self.layout.addWidget(self.analysis_panel)
+        self.bat_tracking = BatTrackingPanel()
+        self._bat_request: tuple[int, int] | None = None
+        self.layout.addWidget(self.bat_tracking)
 
-        self.basic_box, self.basic_grid = self._metric_box("Basic Stats")
-        self.basic_box.hide()
-        self.advanced_box, self.advanced_grid = self._metric_box(
-            "FanGraphs / Baseball Reference"
-        )
+        # The report above is always seasonal. Split-period pitcher results
+        # belong beside their own charts rather than replacing seasonal values.
         self.statcast_box, self.statcast_grid = self._metric_box("Statcast")
 
         self.pitcher_statcast_controls = QWidget()
+        self.pitcher_statcast_controls.setObjectName("hudContent")
         pitcher_statcast_layout = QHBoxLayout(self.pitcher_statcast_controls)
         pitcher_statcast_layout.setContentsMargins(0, 0, 0, 0)
         pitcher_statcast_layout.addWidget(QLabel(tr("Pitcher Statcast period:")))
@@ -161,25 +193,27 @@ class PlayerView(QWidget):
         self.pitch_box = QGroupBox(tr("Pitch Arsenal"))
         pitch_layout = QVBoxLayout(self.pitch_box)
         self.pitch_table = QTableWidget(0, 10)
-        self.pitch_table.setHorizontalHeaderLabels(
-            tr_list([
-                "Pitch",
-                "Usage %",
-                "Avg Velo",
-                "Max Velo",
-                "Spin",
-                "Run Value",
-                "Whiff %", "Pitches", "Swings", "Velocity N",
-            ])
-        )
+        headers = ["Pitch", "Usage %", "Avg Velo", "Max Velo", "Spin", "Run Value",
+                   "Whiff %", "Pitches", "Swings", "Velocity N"]
+        self.pitch_table.setHorizontalHeaderLabels(tr_list(headers))
+        for i, heading in enumerate(headers):
+            bind_translation(self.pitch_table.horizontalHeaderItem(i), heading)
         self.pitch_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.pitch_table.verticalHeader().hide()
+        self.pitch_table.setAlternatingRowColors(True)
+        self.pitch_table.setShowGrid(False)
         pitch_layout.addWidget(self.pitch_table)
+        self.pitch_empty = QLabel(tr("No data"))
+        self.pitch_empty.setObjectName("subtitle")
+        pitch_layout.addWidget(self.pitch_empty)
         self.layout.addWidget(self.pitch_box)
 
         self.trend_controls = QWidget()
+        self.trend_controls.setObjectName("hudContent")
         trend_layout = QHBoxLayout(self.trend_controls)
         trend_layout.setContentsMargins(0, 0, 0, 0)
-        trend_layout.addWidget(QLabel(tr("WAR / wRC+ trend:")))
+        self.trend_heading = QLabel(tr("WAR / wRC+ trend:"))
+        trend_layout.addWidget(self.trend_heading)
         self.trend_period = QComboBox()
         self.trend_period.addItem(tr("Yearly"), "yearly")
         self.trend_period.addItem(tr("Monthly"), "monthly")
@@ -190,21 +224,26 @@ class PlayerView(QWidget):
         )
         self.trend_season = QComboBox()
         self.trend_season.setObjectName("trendSeason")
-        self.trend_season.setToolTip(tr("Select season for WAR / wRC+ trend"))
+        self.trend_season.setToolTip(
+            tr("Select season for WAR / wRC+ and Statcast charts")
+        )
         trend_layout.addWidget(self.trend_period)
-        trend_layout.addWidget(QLabel(tr("Season:")))
+        self.trend_season_label = QLabel(tr("Chart season"))
+        trend_layout.addWidget(self.trend_season_label)
         trend_layout.addWidget(self.trend_season)
         self.trend_status = QLabel(tr(self.PERIOD_LABELS["yearly"]))
         self.trend_status.setObjectName("subtitle")
+        self.trend_status.setWordWrap(True)
+        self.pitcher_statcast_status.setWordWrap(True)
         trend_layout.addWidget(self.trend_status)
         trend_layout.addStretch()
         self.layout.addWidget(self.trend_controls)
 
         self.chart_tabs = ActivePageTabs()
-        self.analysis_panel = HudPanel()
-        analysis_panel_layout = QVBoxLayout(self.analysis_panel)
-        analysis_panel_layout.setContentsMargins(22, 22, 22, 22)
-        self.analysis_heading = QLabel(tr('02 / PLAYER ANALYSIS'))
+        self.advanced_box = HudPanel()
+        analysis_panel_layout = QVBoxLayout(self.advanced_box)
+        analysis_panel_layout.setContentsMargins(16, 12, 16, 12)
+        self.analysis_heading = QLabel(tr('Player analysis'))
         self.analysis_heading.setObjectName('hudEyebrow')
         analysis_panel_layout.addWidget(self.analysis_heading)
         self.layout.removeWidget(self.trend_controls)
@@ -212,8 +251,9 @@ class PlayerView(QWidget):
         analysis_panel_layout.addWidget(self.trend_controls)
         analysis_panel_layout.addWidget(self.pitcher_statcast_controls)
         analysis_panel_layout.addWidget(self.chart_tabs)
-        self.layout.insertWidget(1, self.analysis_panel)
-        self.analysis_panel.hide()
+        self.layout.insertWidget(3, self.advanced_box)
+        self.chart_tabs.currentChanged.connect(self._show_trend_controls)
+        self.advanced_box.hide()
 
         self.pitch_analysis_box = QGroupBox(tr("Pitch analysis"))
         analysis_layout = QVBoxLayout(self.pitch_analysis_box)
@@ -228,17 +268,21 @@ class PlayerView(QWidget):
         self.source_label = QLabel(tr(""))
         self.source_label.setWordWrap(True)
         self.source_label.setOpenExternalLinks(True)
-        self.source_label.setTextFormat(self.source_label.textFormat())
+        self.source_label.setTextFormat(Qt.TextFormat.RichText)
         source_layout.addWidget(self.source_label)
         self.layout.addWidget(self.source_box)
 
         self.error_label = QLabel(tr(""))
         self.error_label.setWordWrap(True)
+        self.error_label.setTextFormat(Qt.TextFormat.PlainText)
         self.error_label.setObjectName("subtitle")
         self.layout.addWidget(self.error_label)
         self.layout.addStretch()
         scroll.setWidget(self.content)
         root.addWidget(scroll)
+        self.summary_container.hide()
+        self.source_box.hide()
+        self.statcast_box.hide()
         self.pitch_box.hide()
         self.defense_box.hide()
         self.trend_controls.hide()
@@ -272,33 +316,90 @@ class PlayerView(QWidget):
     def _reflow_profile(self, available) -> None:
         if not hasattr(self, 'summary_container'):
             return
-        required = max(250, max(card.value_label.fontMetrics().horizontalAdvance('000.0') +
-                               card.unit_label.fontMetrics().horizontalAdvance('mph') + 60
-                               for card in self.summary_cards))
+        # A four-column strip keeps the player, current values and Bat Tracking
+        # together on laptop screens. Account for the wider alternate WAR source.
+        required = max(146, self.summary_cards[2].value_label.fontMetrics().horizontalAdvance("000.0")
+                       + self.summary_cards[2].unit_label.fontMetrics().horizontalAdvance("mph") + 36)
+        war_width = max(required, self.war_card.provider_label.fontMetrics().horizontalAdvance(
+            "Baseball-Reference") + self.war_card.title_label.sizeHint().width() + 38)
+        for card in self.summary_cards:
+            if card is not self.war_card:
+                card.title_label.setMinimumHeight(self.war_card.title_label.sizeHint().height())
         for canvas in self.chart_tabs.findChildren(QWidget, 'playerOverviewChart'):
-            canvas.setFixedHeight(self._chart_height(available))
+            canvas.setFixedHeight(canvas.property("compactPlot") or self._chart_height(available))
         self.chart_tabs.fit_page()
-        stacked = available < required * 2 + 540
+        stacked = available < 1440
         if stacked != self._hero_stacked:
             self._hero_stacked = stacked
             self.hero_grid.addWidget(self.summary_container, 1 if stacked else 0, 0 if stacked else 1)
-            self.hero_grid.setColumnStretch(1, 0 if stacked else 1)
-        columns = 1 if stacked and available < required * 2 + 90 else 2
+            self.hero_grid.setColumnStretch(1, 0 if stacked else 2)
+        summary_width = available if stacked else int(available * 2 / 3)
+        columns = 4 if summary_width >= required * 3 + war_width + 88 else (
+            2 if summary_width >= required + war_width + 76 else 1
+        )
         if columns != self._summary_columns:
             self._summary_columns = columns
             for index, card in enumerate(self.summary_cards):
                 self.summary_grid.addWidget(card, index // columns, index % columns)
-            for column in range(2):
+            for column in range(4):
                 self.summary_grid.setColumnStretch(column, 1 if column < columns else 0)
 
+    def _show_trend_controls(self, index: int) -> None:
+        is_batter = self._bundle is not None and not self._bundle.profile.is_pitcher
+        self.trend_controls.setVisible(is_batter)
+        self.trend_heading.setVisible(index >= 3)
+        self.trend_period.setVisible(index >= 3)
+        self.trend_status.setVisible(index >= 3)
+        self.trend_season_label.setVisible(is_batter)
+        self.trend_season.setVisible(is_batter)
+
+    def _accepts_bat_tracking(self, player_id: int, season: int) -> bool:
+        if self._war_pending or self._bundle is None:
+            return False
+        player = self._bundle.profile
+        if player.id != player_id or (player.is_pitcher and player.position.upper() != "TWP"):
+            return False
+        selector = getattr(self, "player_season_combo", None)
+        return (self._profile_season in (None, season)
+                and (selector is None or selector.currentData() in (None, season)))
+
+    def set_bat_tracking_loading(self, player_id: int, season: int) -> None:
+        if self._accepts_bat_tracking(player_id, season):
+            self._bat_request = player_id, season
+            self.bat_tracking.bind(season, {}, loading=True)
+
+    def set_bat_tracking(self, player_id: int, season: int, data: dict, *, failed: bool = False) -> None:
+        if self._bat_request == (player_id, season) and self._accepts_bat_tracking(player_id, season):
+            self.bat_tracking.bind(season, data if not failed else {}, failed=failed)
+
     def set_loading(self, player_id: int) -> None:
+        self.end_preview()
+        self._bat_request = None
+        self.bat_tracking.hide()
         self._war_pending = True
         self.war_card.loading()
+        self.two_way_note.hide()
+        self.role_selector.hide()
         self.portrait.clear_photo()
+        # Never let a new request's heading sit above a previous player's numbers.
+        self.summary_container.hide()
+        for i in range(1, self.layout.count()):
+            widget = self.layout.itemAt(i).widget()
+            if widget is not None:
+                widget.hide()
+        self.scroll.verticalScrollBar().setValue(0)
         self.name_label.setText(tr(f"Loading player {player_id}…"))
         self.profile_label.setText(
             tr("Collecting MLB, FanGraphs, Baseball Reference and Statcast data.")
         )
+
+    def load_failed(self) -> None:
+        """Leave the hidden stats hidden; never redisplay the previous profile."""
+        self.end_preview()
+        self._bundle = None
+        self._war_pending = False
+        self.name_label.setText(tr("조회 실패 · 다시 시도"))
+        self.profile_label.clear()
 
     def show_preview(self, season, bundle, states):
         """Show only the new request's data while providers are still loading."""
@@ -308,8 +409,8 @@ class PlayerView(QWidget):
         fields = (("ERA", "era"), ("WHIP", "whip"), ("SO", "strikeOuts")) if p.is_pitcher else (
             ("AVG", "avg"), ("OBP", "obp"), ("SLG", "slg"), ("OPS", "ops"), ("HR", "homeRuns"))
         basic = " · ".join(f"{label} {format_value(bundle.basic.get(key))}" for label, key in fields)
-        descriptions = {"loading": tr("Loading…"), "failed": tr("Failed"), "ok": "✓",
-                        "partial": tr("Partial"), "empty": tr("No data")}
+        descriptions = {"loading": tr("Loading…"), "failed": tr("Failed"), "ok": tr("Present"),
+                        "partial": tr("Partial data"), "empty": tr("No data")}
         labels = {"MLB": "MLB", "fangraphs": "FanGraphs", "bref": "Baseball-Reference",
                   "statcast": "Statcast", "history": tr("fWAR"), "pitch_table": tr("Pitch Arsenal"),
                   "velocity_history": tr("Velocity"), "defense": tr("Defense")}
@@ -331,28 +432,68 @@ class PlayerView(QWidget):
 
     def _set_player_heading(self, profile) -> None:
         self.name_label.setText(localized_player_name(profile.id, profile.full_name))
-        team = localized_player_team(profile.full_name, profile.team)
-        hand = f"Bats: {profile.bats or '—'}  |  Throws: {profile.throws or '—'}"
-        self.profile_label.setText(tr(f"{team or '—'}  |  {profile.position or '—'}  |  Age {profile.age or '—'}  |  {hand}"))
+        team = (localized_player_team(profile.full_name, profile.team, self._profile_season)
+                if self._profile_season else localized_player_team(profile.full_name, profile.team))
+        items = [team, profile.position]
+        if profile.age:
+            items.append(f"{tr('Age ')}{profile.age}")
+        if profile.bats:
+            items.append(f"{tr('Bats: ')}{profile.bats}")
+        if profile.throws:
+            items.append(f"{tr('Throws: ')}{profile.throws}")
+        self.profile_label.setText("   ·   ".join(item for item in items if item))
+        alternate = self._bundle.alternate_role
+        selectable = bool(profile.is_two_way and alternate is not None
+                          and alternate.profile.id == profile.id
+                          and alternate.season == self._bundle.season
+                          and alternate.profile.is_pitcher != profile.is_pitcher)
+        self.role_selector.setVisible(selectable)
+        self.role_selector.setCurrentIndex(int(profile.is_pitcher))
+        self.two_way_note.setVisible(profile.is_two_way)
+        if profile.is_two_way:
+            self.two_way_note.setText(tr("Batting and pitching records are separate. WAR is not combined."
+                                          if selectable else "No alternate role was loaded for this season."))
+        selector = getattr(self, "player_season_combo", None)
+        if selector is not None:
+            selector.setAccessibleName(tr("Profile season"))
 
     def refresh_presentation(self) -> None:
         if self._bundle is not None and not self._war_pending:
             self._set_player_heading(self._bundle.profile)
+            self._show_sources(self._bundle)
+            self._reflow_profile(self.scroll.viewport().width())
 
     def set_bundle(self, bundle: PlayerBundle) -> None:
         self.end_preview()
         previous_id = self._bundle.profile.id if self._bundle is not None else None
-        keep_period = previous_id == bundle.profile.id
+        selector = getattr(self, "player_season_combo", None)
+        season = bundle.season or (selector.currentData() if selector is not None else None)
+        keep_period = (previous_id == bundle.profile.id and season == self._profile_season
+                       and self._bundle.profile.is_pitcher == bundle.profile.is_pitcher)
+        self._profile_season = season
         selected_period = self.current_trend_period if keep_period else "yearly"
         selected_pitcher_period = (
             self.current_pitcher_statcast_period if keep_period else "yearly"
         )
-        existing_trend = list(self._trend_rows) if keep_period else []
+        existing_trend = list(self._trend_rows) if keep_period and selected_period != "yearly" else []
         existing_pitcher_payload = dict(self._pitcher_period_payload) if keep_period else {}
+        existing_chart_statcast = dict(self._chart_statcast) if keep_period else {}
+        existing_chart_statcast_season = (
+            self._chart_statcast_season if keep_period else None
+        )
 
+        bundle = available_bundle(bundle)
         self._bundle = bundle
         self._war_pending = False
-        self.analysis_panel.show()
+        self._bat_request = None
+        self.bat_tracking.hide()
+        self.summary_container.show()
+        self.source_box.show()
+        self.advanced_box.show()
+        self.statcast_box.hide()
+        if not keep_period:
+            self.scroll.verticalScrollBar().setValue(0)
+        self.analysis_panel.bind(bundle, season)
         profile = bundle.profile
         self.portrait.set_profile(profile)
         self.pitch_analysis.reset()
@@ -385,23 +526,37 @@ class PlayerView(QWidget):
         else:
             self.pitcher_statcast_controls.hide()
             self._pitcher_period_payload = {}
-            self.trend_controls.show()
             self.trend_period.blockSignals(True)
             index = self.trend_period.findData(selected_period)
             self.trend_period.setCurrentIndex(max(index, 0))
             self.trend_period.blockSignals(False)
-            years = sorted({int(row["Season"]) for row in bundle.history if row.get("Season") is not None})
-            if not years:
-                years = [int(row["Season"]) for row in bundle.history if str(row.get("Season", "")).isdigit()]
+            years = {int(row["Season"]) for row in bundle.history
+                     if str(row.get("Season", "")).isascii() and str(row.get("Season", "")).isdigit()
+                     and len(str(row["Season"])) == 4}
+            if season:
+                years.add(season)
+            years = sorted(years)
             self.trend_season.blockSignals(True)
             prior_season = self.trend_season.currentData()
             self.trend_season.clear()
             for year in years:
                 self.trend_season.addItem(str(year), year)
-            target_season = prior_season if prior_season in years else (years[0] if years else None)
+            # A missing history year must not mislabel the active Statcast season.
+            default_season = season or (years[-1] if years else None)
+            target_season = (prior_season if keep_period and prior_season in years
+                             and existing_chart_statcast_season == prior_season else default_season)
             self.trend_season.setCurrentIndex(self.trend_season.findData(target_season))
             self.trend_season.blockSignals(False)
             self.trend_season.setVisible(True)
+            if (
+                target_season is not None and target_season != default_season
+                and existing_chart_statcast_season == target_season
+            ):
+                self._chart_statcast = existing_chart_statcast
+                self._chart_statcast_season = target_season
+            else:
+                self._chart_statcast = dict(bundle.statcast)
+                self._chart_statcast_season = target_season
             if not existing_trend:
                 self._trend_rows = [
                     {"Period": str(row.get("Season")), **row}
@@ -413,11 +568,12 @@ class PlayerView(QWidget):
             self.trend_status.setText(tr(self.PERIOD_LABELS[selected_period]))
             self._show_batter(bundle)
 
+        self._show_trend_controls(self.chart_tabs.currentIndex())
+        self._reflow_profile(self.scroll.viewport().width())
         self._show_sources(bundle)
+        self.error_label.setVisible(bool(bundle.errors))
         self.error_label.setText(
-            tr("Some sources were unavailable: " + " | ".join(bundle.errors)
-            if bundle.errors
-            else "")
+            tr("Some sources were unavailable: ") + "\n".join(bundle.errors) if bundle.errors else ""
         )
 
     @property
@@ -434,6 +590,21 @@ class PlayerView(QWidget):
         return int(value) if value is not None else None
 
     @property
+    def current_chart_statcast_season(self) -> int | None:
+        return self._chart_statcast_season
+
+    def set_chart_statcast(self, season: int, data: dict[str, Any]) -> None:
+        if (
+            self._bundle is None
+            or self._bundle.profile.is_pitcher
+            or self.current_trend_season != season
+        ):
+            return
+        self._chart_statcast = data
+        self._chart_statcast_season = season
+        self._render_batter_charts(self._bundle)
+
+    @property
     def current_pitcher_statcast_period(self) -> str:
         return str(self.pitcher_statcast_period.currentData() or "yearly")
 
@@ -447,13 +618,12 @@ class PlayerView(QWidget):
         if self.current_trend_period != period or self._bundle is None:
             return
         self._trend_rows = rows
+        status = tr(self.PERIOD_LABELS.get(period, period))
         if period == "monthly":
-            season = next((row.get("Season") for row in rows if row.get("Season") is not None), None)
-            if season is not None:
-                self.trend_status.setText(tr(f"Monthly · {season}"))
-            else:
-                self.trend_status.setText(tr("No monthly data for selected season"))
-        self.trend_status.setText(tr(self.PERIOD_LABELS.get(period, period)))
+            season = next((row["Season"] for row in rows if row.get("Season") is not None), None)
+            status = (f"{tr('Monthly')} · {season}" if season is not None
+                      else tr("No monthly data for selected season"))
+        self.trend_status.setText(status)
         if not self._bundle.profile.is_pitcher:
             self._render_batter_charts(self._bundle)
 
@@ -491,6 +661,12 @@ class PlayerView(QWidget):
 
     def _on_trend_season_changed(self) -> None:
         if self.current_trend_season is not None:
+            if self._bundle is not None and not self._bundle.profile.is_pitcher:
+                self._trend_rows = []
+                if self.current_trend_season == self._profile_season:
+                    self._chart_statcast = dict(self._bundle.statcast)
+                    self._chart_statcast_season = self._profile_season
+                self._render_batter_charts(self._bundle)
             self.trend_season_changed.emit(self.current_trend_season)
 
     def _on_pitcher_statcast_period_changed(self) -> None:
@@ -506,54 +682,14 @@ class PlayerView(QWidget):
         self.pitcher_statcast_period_changed.emit(period)
 
     def _show_batter(self, bundle: PlayerBundle) -> None:
-        basic = bundle.basic
-        fg = bundle.fangraphs
-        bref = bundle.bref
-        sc = bundle.statcast
+        if self._war_pending:
+            return
         defense = bundle.defense
         self.pitch_box.hide()
+        self.statcast_box.hide()
         self.defense_box.show()
         self._update_summary_cards(bundle)
 
-        self.basic_grid.set_metrics(
-            [
-                ("AVG", basic.get("avg", fg.get("AVG")), False),
-                ("OBP", basic.get("obp", fg.get("OBP")), False),
-                ("SLG", basic.get("slg", fg.get("SLG")), False),
-                ("OPS", basic.get("ops", fg.get("OPS")), False),
-                ("HR", basic.get("homeRuns", fg.get("HR")), False),
-                ("RBI", basic.get("rbi", fg.get("RBI")), False),
-                ("SB", basic.get("stolenBases", fg.get("SB")), False),
-                ("PA", basic.get("plateAppearances", fg.get("PA")), False),
-            ]
-        )
-        self.advanced_grid.set_metrics(
-            [
-                ("fWAR", fg.get("fWAR"), False),
-                ("bWAR", bref.get("bWAR"), False),
-                ("wRC+", fg.get("wRC+"), False),
-                ("OPS+", bref.get("OPS+"), False),
-                ("ISO", fg.get("ISO"), False),
-                ("BABIP", fg.get("BABIP"), False),
-                ("BB%", fg.get("BB%"), True),
-                ("K%", fg.get("K%"), True),
-                ("wOBA", fg.get("wOBA"), False),
-            ]
-        )
-        self.statcast_grid.set_metrics(
-            [
-                ("Avg EV", sc.get("Average Exit Velocity"), False),
-                ("Max EV", sc.get("Max Exit Velocity"), False),
-                ("Hard Hit %", sc.get("Hard Hit %"), True),
-                ("Barrel %", sc.get("Barrel %"), True),
-                ("Sweet Spot %", sc.get("Sweet Spot %"), True),
-                ("xBA", sc.get("xBA"), False),
-                ("xSLG", sc.get("xSLG"), False),
-                ("xwOBA", sc.get("xwOBA"), False),
-                ("Chase %", sc.get("Chase %"), True),
-                ("Whiff %", sc.get("Whiff %"), True),
-            ]
-        )
         self.defense_grid.set_metrics(
             [
                 ("OAA", defense.get("OAA"), False),
@@ -565,7 +701,13 @@ class PlayerView(QWidget):
         self._render_batter_charts(bundle)
 
     def _render_batter_charts(self, bundle: PlayerBundle) -> None:
-        sc = bundle.statcast
+        sc = (
+            self._chart_statcast
+            if self.current_trend_season is None
+            or self._chart_statcast_season == self.current_trend_season
+            else {}
+        )
+        sc = {**sc, "Barrel %": points(sc.get("Barrel %")), "Hard Hit %": points(sc.get("Hard Hit %"))}
         war_chart = self._trend_chart("WAR")
         wrc_chart = self._trend_chart("wRC+")
         self._set_charts(
@@ -609,52 +751,57 @@ class PlayerView(QWidget):
 
     def _update_summary_cards(self, bundle: PlayerBundle) -> None:
         basic, fg, sc = bundle.basic, bundle.fangraphs, bundle.statcast
-        is_pitcher = bundle.profile.is_pitcher
-        if is_pitcher:
-            era = basic.get("era") if basic.get("era") is not None else fg.get("ERA")
-            values = (
-                (tr("ERA"), era, "", ""),
-                None,
-                (tr("Avg EV Allowed"), sc.get("Average Exit Velocity Allowed"), tr("mph"), ""),
-                (tr("Whiff %"), sc.get("Whiff %"), "", ""),
-            )
-            percent_indexes = {3}
+        pitching = bundle.profile.is_pitcher
+        key = "ERA" if pitching else "OPS"
+        first_source = "MLB.com"
+        first = basic.get(key.lower())
+        if finite(first) is None:
+            first = fg.get(key)
+            first_source = "FanGraphs"
+        pace = "Average Exit Velocity Allowed" if pitching else "Average Exit Velocity"
+        speed = finite(sc.get(pace))
+        if speed is not None and speed <= 0:
+            speed = None
+        quality = "Whiff %" if pitching else "Hard Hit %"
+        rate = points(sc.get(quality))
+        sample = ("BF", "battersFaced") if pitching else ("PA", "plateAppearances")
+        count = display_metric(sample[0], basic.get(sample[1]))
+        if count == "N/A" and not pitching:
+            count = display_metric("PA", fg.get("PA"))
+            count_source = "FanGraphs"
         else:
-            ops = basic.get("ops") if basic.get("ops") is not None else fg.get("OPS")
-            values = (
-                (tr("OPS"), ops, "", ""),
-                None,
-                (tr("Exit Velocity"), sc.get("Average Exit Velocity"), tr("mph"), ""),
-                (tr("Hard Hit %"), sc.get("Hard Hit %"), "", ""),
-            )
-            percent_indexes = {3}
-
+            count_source = "MLB.com"
         if not self._war_pending:
             self.war_card.bind(bundle)
-        for index, item in enumerate(values):
-            if item is None:
-                continue
-            title, value, unit, subtext = item
-            display_value = format_value(value, percent=index in percent_indexes)
-            display_unit = unit if value is not None else ""
-            if index == 2 and value is not None:
-                try:
-                    display_value = f"{float(value):.1f}"
-                except (TypeError, ValueError):
-                    pass
-            if index == 0 and is_pitcher and value is not None:
-                try:
-                    display_value = f"{float(value):.2f}"
-                except (TypeError, ValueError):
-                    pass
-            self.summary_cards[index].set_values(title, display_value, display_unit, subtext)
+        companion_key = "xBA" if pitching else "Max EV"
+        companion = display_metric(companion_key, sc.get("xBA" if pitching else "Max Exit Velocity"))
+        quality_key = "Chase %" if pitching else "Barrel %"
+        companion_rate = display_metric(quality_key, sc.get(quality_key))
+        cards = {
+            0: (key, display_metric(key, first), "", f"{count} {sample[0]}" if count != "N/A" else "",
+                first_source, count_source),
+            2: ("Avg EV Allowed" if pitching else "Exit Velocity",
+                f"{speed:.1f}" if speed is not None else "N/A", "mph" if speed is not None else "",
+                f"{companion_key}  {companion}" if companion != "N/A" else "Statcast", "Baseball Savant", ""),
+            3: (quality, f"{rate:.1f}%" if rate is not None else "N/A", "",
+                f"{quality_key[:-2]}  {companion_rate}" if companion_rate != "N/A" else "Statcast",
+                "Baseball Savant", ""),
+        }
+        for index, (title, value, unit, note, source, extra) in cards.items():
+            card = self.summary_cards[index]
+            origin = source if value != "N/A" else tr("No data")
+            card.set_values(tr(title), value, unit, note)
+            tooltip = f"{tr(title)} · {origin}"
+            if extra and note:
+                tooltip += f"\n{note} · {extra}"
+            card.setToolTip(tooltip)
+            card.value_label.setAccessibleName(f"{tooltip} · {value} {unit}".strip())
 
     def _show_pitcher(
         self, bundle: PlayerBundle, period_payload: dict[str, Any] | None = None
     ) -> None:
-        basic = bundle.basic
-        fg = bundle.fangraphs
-        bref = bundle.bref
+        if self._war_pending:
+            return
         sc = (
             period_payload.get("statcast", {})
             if period_payload is not None
@@ -673,41 +820,17 @@ class PlayerView(QWidget):
         self.defense_box.hide()
         self.pitch_box.show()
         self._update_summary_cards(bundle)
-        k_pct, k_source = pitcher_rate(bundle, "K%")
-        bb_pct, bb_source = pitcher_rate(bundle, "BB%")
-        self.basic_grid.setToolTip(f"K% · {k_source or '—'}\nBB% · {bb_source or '—'}")
-        self.basic_grid.set_metrics(
-            [
-                ("ERA", basic.get("era", fg.get("ERA")), False),
-                ("FIP", fg.get("FIP"), False),
-                ("xFIP", fg.get("xFIP"), False),
-                ("WHIP", basic.get("whip", fg.get("WHIP")), False),
-                ("K%", k_pct, True),
-                ("BB%", bb_pct, True),
-            ]
-        )
-        self.advanced_grid.set_metrics(
-            [
-                ("fWAR", fg.get("fWAR"), False),
-                ("bWAR", bref.get("bWAR"), False),
-                ("ERA+", bref.get("ERA+"), False),
-            ]
-        )
-        self.statcast_grid.set_metrics(
-            [
-                ("xERA", sc.get("xERA"), False),
-                ("xBA", sc.get("xBA"), False),
-                ("xSLG", sc.get("xSLG"), False),
-                ("xwOBA", sc.get("xwOBA"), False),
-                ("Whiff %", sc.get("Whiff %"), True),
-                ("Chase %", sc.get("Chase %"), True),
-                ("Avg EV Allowed", sc.get("Average Exit Velocity Allowed"), False),
-            ]
-        )
+        split = period_payload is not None and self.current_pitcher_statcast_period != "yearly"
+        self.statcast_box.setVisible(split)
+        if split:
+            self.statcast_box.setTitle(f"Statcast · {self.pitcher_statcast_status.text()}")
+            self.statcast_grid.set_metrics(
+                [(item.label, item.text, False) for item in savant_readings(sc, True)]
+            )
         self._fill_pitch_table(pitch_rows)
         self._set_charts(
             [
-                ("Pitch Usage", pitch_usage(pitch_rows)),
+                ("Pitch Usage", pitch_distribution(pitch_rows)),
                 ("Run Value", run_value(pitch_rows)),
                 ("Velocity", velocity_history(velocity_rows)),
                 ("Whiff %", whiff_by_pitch(pitch_rows)),
@@ -715,6 +838,8 @@ class PlayerView(QWidget):
         )
 
     def _fill_pitch_table(self, rows: list[dict[str, Any]]) -> None:
+        self.pitch_empty.setVisible(not rows)
+        self.pitch_table.setVisible(bool(rows))
         self.pitch_table.setRowCount(len(rows))
         keys = [
             "pitch_type",
@@ -738,8 +863,12 @@ class PlayerView(QWidget):
                     )
                 else:
                     text = str(value)
-                self.pitch_table.setItem(row_index, col, QTableWidgetItem(tr(text)))
+                item = QTableWidgetItem(tr(text))
+                if col:
+                    item.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+                self.pitch_table.setItem(row_index, col, item)
         self.pitch_table.resizeColumnsToContents()
+        self.pitch_table.horizontalHeader().setStretchLastSection(True)
         fit_table(self.pitch_table, 290)
 
     def _set_charts(self, charts: list[tuple[str, Figure | QWidget]]) -> None:
@@ -771,7 +900,12 @@ class PlayerView(QWidget):
             else:
                 canvas.setObjectName("playerOverviewChart")
                 canvas.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
-                canvas.setFixedHeight(self._chart_height(self.scroll.viewport().width()))
+                if title == "Pitch Usage":
+                    height = min(320, max(240, len(figure.axes[0].get_yticks()) * 33 + 55))
+                    canvas.setProperty("compactPlot", height)
+                    canvas.setAccessibleName(f"{tr(title)} · {tr('Pitches')}")
+                canvas.setFixedHeight(canvas.property("compactPlot") or
+                                      self._chart_height(self.scroll.viewport().width()))
                 layout.addWidget(canvas)
             self.chart_tabs.addTab(holder, tr(title))
         if 0 <= selected < self.chart_tabs.count():
@@ -783,24 +917,13 @@ class PlayerView(QWidget):
         return min(320, max(240, int(width * .33)))
 
     def _show_sources(self, bundle: PlayerBundle) -> None:
-        entries: list[dict[str, Any]] = []
-        rows: list[str] = []
-        providers = (
-            ("FanGraphs", bundle.fangraphs),
-            ("Baseball-Reference", bundle.bref),
-            ("Baseball Savant / Statcast", bundle.statcast),
-            ("Baseball Savant Defense", bundle.defense),
-        )
-        for provider_name, container in providers:
-            if not isinstance(container, dict):
-                continue
-            status = str(container.get("_status") or "").strip().lower()
-            label = {
-                "ok": "● Available",
-                "partial": "◐ Partial",
-                "unavailable": "⚠ Unavailable",
-            }.get(status, "● Available" if container else "⚠ No data")
-            rows.append(f"<b>{html.escape(provider_name)}</b>: {html.escape(label)}")
+        # Show the actual metadata for this bundle, not a generic list of sites.
+        # The source guide and the season book already expose provider-level status.
+        entries = []
+        if bundle.basic and type(bundle.profile.id) is int and bundle.profile.id > 0:
+            entries.append({"name": "MLB.com · MLB Stats API",
+                            "url": f"https://www.mlb.com/player/{bundle.profile.id}"})
+        for container in (bundle.fangraphs, bundle.bref, bundle.statcast, bundle.defense):
             one = container.get("_source")
             if isinstance(one, dict):
                 entries.append(one)
@@ -809,30 +932,33 @@ class PlayerView(QWidget):
                 entries.extend(item for item in many if isinstance(item, dict))
 
         seen: set[tuple[str, str]] = set()
+        rows = []
         for entry in entries:
-            name = str(entry.get("name") or "Source")
-            url = str(entry.get("url") or "")
+            name = str(entry.get("name") or tr("Data Sources"))
+            url = safe_source_url(entry.get("url"))
             key = (name, url)
             if key in seen:
                 continue
             seen.add(key)
-            safe_name = html.escape(name)
-            safe_url = html.escape(url, quote=True)
-            as_of = html.escape(str(entry.get("as_of") or ""))
+            text = html.escape(name)
             if url:
-                text = f'<a href="{safe_url}">{safe_name}</a>'
-            else:
-                text = safe_name
-            if as_of:
-                text += f" — fetched {as_of}"
+                color = tokens_for(active_theme())["--color-primary"]
+                text = f'<a style="color:{color}" href="{html.escape(url, quote=True)}">{text}</a>'
+            if entry.get("local_file"):
+                text += " · " + tr("File import")
+            if entry.get("as_of"):
+                try:
+                    stamp = datetime.fromisoformat(str(entry["as_of"]))
+                    if stamp.tzinfo is not None:
+                        stamp = stamp.astimezone(UTC).strftime("%Y-%m-%d %H:%M UTC")
+                    else:
+                        stamp = stamp.date().isoformat()
+                except (ValueError, OverflowError):
+                    stamp = ""
+                if stamp:
+                    text += f" · {tr('Recorded')} {stamp}"
             rows.append(text)
-
-        if not rows:
-            self.source_label.setText(
-                tr("No external sabermetric source returned data for this player.")
-            )
-        else:
-            self.source_label.setText(tr("<br>".join(rows)))
+        self.source_label.setText("<br>".join(rows) or tr("No data"))
 
 
 # Dugout Atlas

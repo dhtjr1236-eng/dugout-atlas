@@ -99,3 +99,35 @@ def test_ui_worker_keeps_events_responsive(view,tmp_path,monkeypatch):
     assert output.exists()
     assert len(ticks)>3
     assert not w._workers
+
+
+@pytest.mark.skipif(not features.check("webp"), reason="WebP unavailable")
+def test_webp_streams_at_most_two_raw_frames(tmp_path, monkeypatch):
+    from services import race_animation as animation
+    from types import SimpleNamespace
+    live, peak, rendered = set(), [], []
+
+    def frame(_snapshot, index, width):
+        im = Image.new("RGB", (width, 10), (50 * index, 0, 0))
+        close = im.close
+        live.add(id(im))
+        peak.append(len(live))
+        rendered.append(index)
+
+        def release():
+            live.discard(id(im))
+            close()
+
+        im.close = release
+        return im
+
+    monkeypatch.setattr(animation, "render_frame", frame)
+    path = tmp_path / "race.webp"
+    animation._write_webp(snapshot(), AnimationOptions("WEBP", 12, 10, 960, False),
+                          str(path), SimpleNamespace(send=lambda value: None))
+    assert not live and max(peak) <= 2
+    assert len(rendered) == 120 and rendered[0] == 0 and rendered[-1] == 2
+    with Image.open(path) as image:
+        assert image.info["loop"] == 1
+        image.seek(image.n_frames - 1)
+        assert image.getpixel((0, 0))[:3] == (100, 0, 0)

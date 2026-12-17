@@ -6,6 +6,7 @@ import sys
 import tempfile
 from pathlib import Path
 
+from config.settings import DATA_DIR, SCHEMA_PATH
 from database.sqlite_manager import SQLiteManager
 from services.bref_service import BaseballReferenceService
 from services.bref_local_store import BRefLocalStore
@@ -34,19 +35,17 @@ def parse_args() -> argparse.Namespace:
 
 def main() -> int:
     args = parse_args()
-    root = Path(__file__).resolve().parent
-    schema = root / "database" / "schema.sql"
 
     # Normal app import store: this makes the diagnostic reflect what the GUI
     # will actually see after an import.
-    local_store = BRefLocalStore(root / "data" / "bref")
+    local_store = BRefLocalStore(DATA_DIR / "bref")
     if args.import_file is not None:
         imported = local_store.import_path(args.import_file)
         print("\n=== Imported B-Ref snapshot ===")
         print(json.dumps(imported.to_dict(), ensure_ascii=False, indent=2))
 
     with tempfile.TemporaryDirectory(prefix="mlb_gameday_diag_") as tmp:
-        db = SQLiteManager(Path(tmp) / "diag.sqlite3", schema)
+        db = SQLiteManager(Path(tmp) / "diag.sqlite3", SCHEMA_PATH)
         service = BaseballReferenceService(db)
         service.local_store = local_store
         BaseballReferenceService._daily_cache.clear()

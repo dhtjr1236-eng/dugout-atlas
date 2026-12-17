@@ -198,3 +198,47 @@ def case_background_timer_preserves_focus_and_scroll(scene):
     count = len(s.jobs)
     s.w.search_player_selected.emit(101)
     assert len(s.jobs) == count and s.w.tabs.currentWidget() is s.w.player_view
+
+
+def case_invalidated_player_retries_once_without_navigation(scene):
+    from services import provider_cache
+    from config.i18n import tr
+    s = scene
+    s.c.load_player(101, 2025)
+    s.w.tabs.setCurrentWidget(s.v)
+    payload = bundle(101), [2025], 2025
+    stale = s.jobs[-1][1]
+    with provider_cache.refresh("MLB"):
+        pass
+    stale(payload)
+    assert s.c._player_busy and len(s.jobs) == 2 and s.w.tabs.currentWidget() is s.v
+    with provider_cache.refresh("MLB"):
+        pass
+    s.jobs[-1][1](payload)
+    assert len(s.jobs) == 2 and not s.c._player_busy
+    assert s.w.player_view.name_label.text() == tr("조회 실패 · 다시 시도")
+    assert s.w.player_view.preview.isHidden() and not s.w.player_view._war_pending and not s.errors
+
+
+def case_two_way_role_preserves_separate_stats_and_rejects_late_period(scene):
+    from models.player import PlayerProfile, PlayerBundle
+    s = scene
+    profile = lambda role: PlayerProfile(101, "Two way", position="TWP", active_role=role)
+    pitcher = PlayerBundle(profile("pitcher"), season=2026, basic={"era": "3.10"}, fangraphs={"fWAR": 1.2})
+    batter = PlayerBundle(profile("batter"), season=2026, basic={"ops": ".900"}, fangraphs={"fWAR": 4.1},
+                          alternate_role=pitcher)
+    s.c.load_player(101, 2026)
+    s.jobs[-1][1]((batter, [2026], 2026))
+    view = s.w.player_view
+    assert not view.role_selector.isHidden() and view.current_bundle.basic["ops"] == ".900"
+    assert float(view.war_card.value_label.text()) == 4.1
+    view.role_selector.activated.emit(1)
+    assert view.current_bundle.profile.is_pitcher and view.current_bundle.basic == {"era": "3.10"}
+    assert float(view.war_card.value_label.text()) == 1.2
+    s.c.load_pitcher_statcast_period("monthly")
+    late = s.jobs[-1][1]
+    view.role_selector.activated.emit(0)
+    late({"label": "stale"})
+    assert not view.current_bundle.profile.is_pitcher and not view._pitcher_period_payload
+    assert float(view.war_card.value_label.text()) == 4.1
+    assert pitcher.alternate_role is None and batter.alternate_role is pitcher

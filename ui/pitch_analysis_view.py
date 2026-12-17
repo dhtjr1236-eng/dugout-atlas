@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from typing import Any
-from config.i18n import tr
+from config.i18n import bind_translation, tr
 from ui.widgets.player_presentation import ActivePageTabs, fit_table
 from config.theme_tokens import chart_colors
 from matplotlib.figure import Figure
@@ -182,6 +182,7 @@ class PitchAnalysisView(QWidget):
         table.setRowCount(len(rows))
         table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         for j, heading in enumerate(headings):
+            bind_translation(table.horizontalHeaderItem(j), heading)
             table.horizontalHeaderItem(j).setToolTip(tr(help_text.get(heading, '')))
         for i, row in enumerate(rows):
             for j, value in enumerate(row):

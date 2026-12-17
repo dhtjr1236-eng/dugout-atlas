@@ -33,27 +33,18 @@ def test_fangraphs_custom_date_range_uses_month_1000() -> None:
 def test_fangraphs_direct_http_uses_mobile_app_user_agent(monkeypatch) -> None:
     captured: dict[str, object] = {}
 
-    class FakeResponse:
-        status_code = 200
+    import requests
 
-        @staticmethod
-        def raise_for_status() -> None:
-            return None
+    def fake_get(self, url, *, params, headers, timeout, stream, allow_redirects):
+        assert stream and not allow_redirects
+        captured.update(url=url, params=params, headers=headers, timeout=timeout)
+        response = requests.Response()
+        response.status_code = 200
+        response._content = b'{"data":[]}'
+        response._content_consumed = True
+        return response
 
-        @staticmethod
-        def json() -> dict[str, object]:
-            return {"data": []}
-
-    def fake_get(url, *, params, headers, timeout):
-        captured["url"] = url
-        captured["params"] = params
-        captured["headers"] = headers
-        captured["timeout"] = timeout
-        return FakeResponse()
-
-    import services.fangraphs_service as fg_module
-
-    monkeypatch.setattr(fg_module.requests, "get", fake_get)
+    monkeypatch.setattr(requests.Session, "get", fake_get)
     payload = FanGraphsService._request_json(
         "https://www.fangraphs.com/api/leaders/major-league/data",
         {"season": 2026},

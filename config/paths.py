@@ -40,10 +40,29 @@ def safe_join(root: Path, *parts: str) -> Path:
 def _user_root() -> Path:
     """Compute the default without import-time filesystem writes."""
     local = os.environ.get("LOCALAPPDATA", "").strip()
-    base = Path(local).expanduser() if local else Path.home() / "AppData" / "Local"
-    if not base.is_absolute():
+    if local and Path(local).expanduser().is_absolute():
+        base = Path(local).expanduser()
+    elif sys.platform == "win32":
         base = Path.home() / "AppData" / "Local"
+    elif sys.platform == "darwin":
+        base = Path.home() / "Library" / "Application Support"
+    else:
+        base = Path(os.environ.get("XDG_DATA_HOME", "")).expanduser()
+        if not base.is_absolute():
+            base = Path.home() / ".local" / "share"
     return base / "Dugout Atlas"
+
+
+def runtime_root() -> Path:
+    """Resolve once at startup, keeping existing source and installed defaults."""
+    from config.preferences import read_preferences
+
+    custom = read_preferences().get("data_root", "")
+    if custom:
+        root = Path(custom).expanduser()
+        if root.is_absolute():
+            return root
+    return _user_root() if is_frozen() else bundle_dir()
 
 
 def ensure_directory(path: Path) -> Path:
@@ -68,10 +87,23 @@ def user_data_dir() -> Path:
 
 def data_path(*parts: str, create_parent: bool = True) -> Path:
     """Locate a user file; validate before performing filesystem writes."""
-    path = safe_join(_user_root(), *parts)
+    from config.settings import RUNTIME_ROOT
+
+    path = safe_join(RUNTIME_ROOT, *parts)
     if create_parent:
         ensure_directory(path.parent if parts else path)
     return path
+
+
+def player_override_path(root: Path) -> Path:
+    """Prefer the active root; keep a pre-2.0 override readable without moving it."""
+    parts = ("config", "player_names_override.json")
+    current = safe_join(root, *parts)
+    if not current.exists() and not is_frozen():
+        legacy = safe_join(_user_root(), *parts)
+        if legacy.is_file():
+            return legacy
+    return current
 
 
 def cache_dir() -> Path:
@@ -79,7 +111,7 @@ def cache_dir() -> Path:
 
 
 def database_dir() -> Path:
-    return ensure_directory(data_path("database"))
+    return ensure_directory(data_path("data"))
 
 
 def logs_dir() -> Path:

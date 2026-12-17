@@ -6,6 +6,7 @@ import math
 from pathlib import Path
 from config.settings import DATA_DIR
 from database.sqlite_manager import SQLiteManager
+from models.player import season_roles
 
 
 @dataclass(frozen=True)
@@ -63,8 +64,8 @@ def _load_recaps(connection, favorites: list[dict], season: int) -> tuple[Season
             if isinstance(payload, dict):
                 saved[(record['season'], record['role'])] = (payload, record['updated_at'])
         roles = [role for role in ('batter', 'pitcher') if any(key[1] == role for key in saved)]
-        if not roles:
-            roles = ['pitcher' if favorite['position'].upper() in {'P', 'SP', 'RP'} else 'batter']
+        if not roles or favorite['position'].upper() == 'TWP':
+            roles = season_roles(favorite['position'], hitting='batter' in roles, pitching='pitcher' in roles)
         for role in roles:
             current, current_at = saved.get((season, role), ({}, ''))
             previous, previous_at = saved.get((season - 1, role), ({}, ''))

@@ -3,12 +3,32 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import tempfile
+import threading
 from config.paths import safe_join, ensure_directory
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 from config.settings import CACHE_DIR
+
+
+_WRITE_LOCK = threading.RLock()
+
+
+def atomic_json(path: Path, payload: Any, **options) -> None:
+    """Publish only a complete document, closing the temporary handle before replace."""
+    temp = None
+    with _WRITE_LOCK:
+        try:
+            with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent,
+                                             prefix=f".{path.name}.", suffix=".tmp", delete=False) as stream:
+                temp = Path(stream.name)
+                json.dump(payload, stream, ensure_ascii=False, **options)
+            temp.replace(path)
+        finally:
+            if temp is not None:
+                temp.unlink(missing_ok=True)
 
 
 class JsonCache:
@@ -39,12 +59,8 @@ class JsonCache:
 
     def set(self, namespace: str, key: str, value: Any) -> Path:
         path = self._path(namespace, key)
-        tmp = path.with_suffix(".tmp")
         try:
-            tmp.write_text(
-                json.dumps(value, ensure_ascii=False, default=str), encoding="utf-8"
-            )
-            tmp.replace(path)
+            atomic_json(path, value, default=str)
         except OSError:
             logging.getLogger(__name__).warning("Cannot write JSON cache")
             raise

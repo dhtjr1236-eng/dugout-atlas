@@ -58,7 +58,19 @@ def main() -> int:
         QTimer.singleShot(0, lambda: smoke.check(app, window, controller, db))
     else:
         controller.start()
+        if getattr(db, "recovered_from", None) is not None:
+            from config.i18n import tr
+            from PyQt6.QtWidgets import QLabel
+            # A permanent notice cannot be overwritten by the first API callback.
+            window.statusBar().addPermanentWidget(QLabel(tr(
+                "The original cache is damaged and has been preserved. Using a recovery cache.")))
+    app.aboutToQuit.connect(window.begin_shutdown)
     exit_code = app.exec()
+    # app.exit() and session shutdown can bypass MainWindow.closeEvent entirely.
+    window.begin_shutdown()
+    from workers.qt_worker import TaskThread
+    for worker in window.findChildren(TaskThread):
+        worker.wait()
     # Keep QApplication alive while SIP releases widgets. A global event filter
     # must not inspect partly destroyed Qt wrappers during interpreter shutdown.
     app.removeEventFilter(app.motion_manager)
