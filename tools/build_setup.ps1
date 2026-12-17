@@ -34,7 +34,8 @@ $Lines = @(
 & $Iscc (Join-Path $Root 'tools/installer/installer/dugout.iss')
 if ($LASTEXITCODE -ne 0) { throw 'Installer compilation failed' }
 $Setup = Get-Item (Join-Path $Release "DugoutAtlas-v$Version-Setup.exe")
-if ($Setup.VersionInfo.ProductVersion -ne $Version) { throw 'Installer version differs from pyproject.toml' }
+# Inno Setup pads the PE string resource with spaces.
+if ($Setup.VersionInfo.ProductVersion.Trim() -ne $Version) { throw 'Installer version differs from pyproject.toml' }
 if ($Setup.Length -ge 2GB) { throw 'Installer exceeds GitHub Release asset limit' }
 & $Python (Join-Path $Root 'tools/installer/make_source_archive.py')
 if ($LASTEXITCODE -ne 0) { throw 'Source archive creation failed' }

@@ -44,7 +44,7 @@ $Report = Join-Path $Validation 'installed/report.json'
 Run-Checked $Exe @('--self-test', ('"' + $Report + '"'))
 $Smoke = Get-Content -LiteralPath $Report -Raw | ConvertFrom-Json
 if (-not $Smoke.ok -or -not $Smoke.frozen) { throw 'Installed application self-test failed' }
-$TargetVersion = (Get-Item -LiteralPath $Installer).VersionInfo.ProductVersion
+$TargetVersion = (Get-Item -LiteralPath $Installer).VersionInfo.ProductVersion.Trim()
 $InitialVersion = if ($PreviousInstaller) { '1.95' } else { $TargetVersion }
 if ($Smoke.version -ne $InitialVersion) {
     throw 'Installed runtime version differs from the installer'
