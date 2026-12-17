@@ -108,8 +108,8 @@ def extract_scoring_plays(detail: Any) -> list[dict[str, Any]]:
 
 
 def install_live_scoring_support() -> None:
-    """라인스코어 아래에 득점자, 득점 유형, 타점 설명을 표시한다."""
-    from PyQt6.QtWidgets import QLabel, QTableWidget, QTableWidgetItem
+    """박스 스코어 및 경기 기록과 나란히 득점 플레이 탭을 표시한다."""
+    from PyQt6.QtWidgets import QTableWidgetItem
 
     from ui.game_view import GameView
 
@@ -121,18 +121,8 @@ def install_live_scoring_support() -> None:
 
     def init_with_scoring(self: GameView) -> None:
         original_init(self)
-        score_box = self.linescore.parentWidget()
-        score_layout = score_box.layout() if score_box is not None else None
-        if score_layout is None:
-            return
-        title = QLabel(tr("득점 플레이"))
-        title.setObjectName("subtitle")
-        score_layout.addWidget(title)
         self.scoring_table = self._player_table(["이닝", "득점자", "득점 유형", "타점", "설명"])
-        self.scoring_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
-        self.scoring_table.setAlternatingRowColors(True)
-        self.scoring_table.setMinimumHeight(150)
-        score_layout.addWidget(self.scoring_table)
+        self.player_tables.addTab(self.scoring_table, tr("득점 플레이"))
 
     def set_game_with_scoring(self: GameView, detail: Any) -> None:
         original_set_game(self, detail)

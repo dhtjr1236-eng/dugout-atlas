@@ -32,7 +32,8 @@ CloseApplications=yes
 RestartApplications=no
 VersionInfoVersion={#AppVersion}.0
 VersionInfoProductName=Dugout Atlas
-VersionInfoDescription=Dugout Atlas Setup
+VersionInfoProductVersion={#AppVersion}
+VersionInfoDescription=Dugout Atlas {#AppVersion} Setup
 ShowLanguageDialog=auto
 LanguageDetectionMethod=uilanguage
 UninstallDisplayName=Dugout Atlas
@@ -50,11 +51,11 @@ Name: "{autoprograms}\Dugout Atlas"; Filename: "{app}\DugoutAtlas.exe"; WorkingD
 Name: "{autodesktop}\Dugout Atlas"; Filename: "{app}\DugoutAtlas.exe"; WorkingDir: "{app}"; Tasks: desktopicon
 [Code]
 const
-  BG = $00150D08;
-  PANEL = $0024160D;
+  BG = $0030190E;
+  PANEL = $00402416;
   INK = $00F4F6F8;
-  MUTED = $00B6A697;
-  ACCENT = $00FFE500;
+  MUTED = $00DBC9B8;
+  ACCENT = $00FFC79F;
 var
   Korean, Launched, UpdatingExisting: Boolean;
   OptionsPage, ProgressPage, DonePage: TPanel;
@@ -88,10 +89,10 @@ end;
 procedure RefreshOptionsCaption(Sender: TObject);
 begin
   if ExistingAppAtSelectedFolder then begin
-    OptionsHeading.Caption := L('Dugout Atlas 업데이트', 'Update Dugout Atlas');
+    OptionsHeading.Caption := L('Dugout Atlas {#AppVersion} 업데이트', 'Update to Dugout Atlas {#AppVersion}');
     WizardForm.NextButton.Caption := L('업데이트하기', 'Update');
   end else begin
-    OptionsHeading.Caption := L('Dugout Atlas 설치', 'Install Dugout Atlas');
+    OptionsHeading.Caption := L('Dugout Atlas {#AppVersion} 설치', 'Install Dugout Atlas {#AppVersion}');
     WizardForm.NextButton.Caption := L('설치하기', 'Install');
   end;
 end;
@@ -131,9 +132,9 @@ begin
   StepLabel := LabelAt(WizardForm, '', 24, 552, 540, 32, 10, ACCENT);
   StepLabel.Cursor := crHand; StepLabel.OnClick := @HelpClick;
   OptionsPage := NewPanel;
-  OptionsHeading := LabelAt(OptionsPage, L('Dugout Atlas 설치', 'Install Dugout Atlas'), 32, 36, 544, 44, 22, INK);
+  OptionsHeading := LabelAt(OptionsPage, L('Dugout Atlas {#AppVersion} 설치', 'Install Dugout Atlas {#AppVersion}'), 32, 36, 544, 44, 20, INK);
   OptionsHeading.Font.Style := [fsBold];
-  LabelAt(OptionsPage, L('설치 위치와 바로가기를 선택하세요.', 'Choose where to install and how to open your app.'), 32, 92, 544, 38, 11, MUTED);
+  LabelAt(OptionsPage, L('경기부터 출처별 선수 기록까지 한눈에 살펴보세요.' + #13#10 + '설치 위치와 바로가기를 선택하세요.', 'See games and player stats from four sources.' + #13#10 + 'Choose where to install and which shortcuts to create.'), 32, 88, 544, 55, 11, MUTED);
   LabelAt(OptionsPage, L('설치 폴더', 'Install folder'), 32, 154, 544, 24, 11, INK);
   DirEdit := TNewEdit.Create(WizardForm); DirEdit.Parent := OptionsPage;
   DirEdit.SetBounds(ScaleX(32), ScaleY(184), ScaleX(426), ScaleY(30)); DirEdit.Text := WizardForm.DirEdit.Text; DirEdit.OnChange := @RefreshOptionsCaption;
@@ -160,7 +161,7 @@ begin
   Progress.SetBounds(ScaleX(32), ScaleY(204), ScaleX(544), ScaleY(14)); Progress.Min := 0; Progress.Max := 100;
   ProgressText := LabelAt(ProgressPage, '0%', 32, 240, 544, 32, 12, ACCENT);
   DonePage := NewPanel;
-  DoneHeading := LabelAt(DonePage, L('설치가 완료되었습니다', 'Ready to explore'), 32, 48, 544, 48, 22, INK); DoneHeading.Font.Style := [fsBold];
+  DoneHeading := LabelAt(DonePage, L('Dugout Atlas {#AppVersion} 설치 완료', 'Dugout Atlas {#AppVersion} is ready'), 32, 48, 544, 48, 22, INK); DoneHeading.Font.Style := [fsBold];
   LabelAt(DonePage, L('Dugout Atlas에서 선수와 시즌을 탐색해 보세요.', 'Explore players and seasons with Dugout Atlas.'), 32, 120, 544, 56, 12, MUTED);
   LaunchCheck := TNewCheckBox.Create(WizardForm); LaunchCheck.Parent := DonePage;
   LaunchCheck.SetBounds(ScaleX(32), ScaleY(220), ScaleX(544), ScaleY(30));
@@ -174,7 +175,7 @@ begin
   OptionsPage.Visible := (CurPageID <> wpInstalling) and (CurPageID <> wpFinished);
   ProgressPage.Visible := CurPageID = wpInstalling; DonePage.Visible := CurPageID = wpFinished;
   if CurPageID = wpFinished then begin
-    if UpdatingExisting then DoneHeading.Caption := L('업데이트가 완료되었습니다', 'Update complete');
+    if UpdatingExisting then DoneHeading.Caption := L('Dugout Atlas {#AppVersion} 업데이트 완료', 'Dugout Atlas {#AppVersion} updated');
     WizardForm.CancelButton.Hide; WizardForm.NextButton.Caption := L('완료', 'Finish');
     StepLabel.Caption := L('03 / 완료  ·  도움말', '03 / FINISHED  ·  Help');
   end else if CurPageID = wpInstalling then begin

@@ -1,16 +1,28 @@
+## 2.0 — Game navigation, player records and Bat Tracking
+
+- Follow a box score into the correct season. Review final-game totals and pitching decisions from Gameday.
+- Inspect each provider separately and switch roles for two-way players with both records.
+- Explore Savant bat speed, length and swing quality with their sample counts.
+- Keep team selection when sorting standings and discard late results after a selection changes.
+- Separate installed and source data paths, preserve a damaged database on recovery and isolate packaging checks.
+
+[Release notes](docs/PATCH_v2.0.md) · [Calculation details](docs/ANALYSIS.md)
+
+Earlier entries retain their original language. [Archived guides](docs/history/README.md) describe earlier versions.
+
 ## 1.95 — 통계 정확성, 화면 반응과 표시 개선
 
 - MLBAM 기반 선수 매칭, 시즌·팀 구분, 결측값과 비율의 처리 및 SQLite 캐시 갱신을 보완했습니다.
 - 경기 선택과 선수 비교의 늦은 응답 처리를 개선하고, 현지화 캐시 병목과 GIF 내보내기 중 메모리 사용량을 줄였습니다.
 - 경기 카드의 배경색을 정리하고, 투수분석의 불필요한 빈 공간을 줄였습니다. 선수 요약의 WAR 수치를 눌러 fWAR와 bWAR 표시를 전환할 수 있습니다.
-- 상세 [v1.95 패치노트](docs/PATCH_v1.95.md).
+- 상세 [v1.95 패치노트](docs/history/PATCH_v1.95.md).
 
 ## 1.92 — Windows 설치판, 비교표 CSV, 즐겨찾기 검색
 
 - 선택한 시즌의 심화 비교 지표와 백분위를 CSV로 저장합니다.
 - 홈에서 선수 이름이나 팀으로 즐겨찾기를 검색합니다.
 - 타자 추이와 투수의 좌·우 타자 상대 성적에 선택한 시즌을 적용합니다.
-- 상세 [v1.92 패치노트](docs/PATCH_v1.92.md).
+- 상세 [v1.92 패치노트](docs/history/PATCH_v1.92.md).
 
 ## 1.7 유지보수 — 문서·캐시 관리 정리 (2026-10-06)
 
@@ -27,7 +39,7 @@
 - 기존 QSettings/data_root를 보존하고 선수명 override, 경로 검증, 시작 오류 및 파일 로그 처리를 보완합니다.
 - PyInstaller 준비 파일·가이드를 포함합니다. 설치형 배포는 아직 준비 단계입니다.
 - 앱·패키지·HTTP·README·CI·현재 안내문을 v1.7로 통일합니다.
-- 상세: [v1.7 패치노트](docs/PATCH_v1.7.md).
+- 상세: [v1.7 패치노트](docs/history/PATCH_v1.7.md).
 
 ## 1.61 — 선수 탐색·시즌 레이스 개선 (2026-09-30)
 
@@ -37,26 +49,26 @@
 - 전체 상세 신규 50개 초과 시 비차단 확인창을 표시합니다.
 - 벡터 헬멧, 비동기 MLB 사진 다운로드·원형 캐시와 실패 시 대체 표시를 추가합니다.
 - README 제목/배지, 앱·패키지·HTTP 버전, 배포 안내와 CI 검사를 v1.61로 통일합니다.
-- 상세: [v1.61 패치노트](docs/PATCH_v1.61.md), [사용 가이드](docs/SEASON_RACE_V161_GUIDE_KO.md).
+- 상세: [v1.61 패치노트](docs/history/PATCH_v1.61.md), [사용 가이드](docs/history/SEASON_RACE_V161_GUIDE_KO.md).
 
 ## 1.6 — 버튼 배치·사용자 선수명 (2026-09-29)
 
 - 테마 버튼은 Settings로 통합, 심화 비교 버튼은 Compare 탭의 선수 추가 옆으로 이동.
 - 사용자 첨부 113명 선수명 파일을 그대로 반영.
-- 자세한 내용: [v1.6 패치노트](docs/PATCH_v1.6.md).
+- 자세한 내용: [v1.6 패치노트](docs/history/PATCH_v1.6.md).
 
 ## 1.5.2 — 사용자 지정 이름과 작은 기본 창 (2026-09-28)
 
 - 101명의 EN/JA/KO 표기를 캐시보다 우선 적용. 기존 목록 포함 113명.
 - 메인 1296×810, 심화 비교 1350×810. 작은 화면에서 추가 축소·스크롤 지원.
-- [패치노트와 적용 방법](docs/PATCH_v1.5.2.md).
+- [패치노트와 적용 방법](docs/history/PATCH_v1.5.2.md).
 
 ## 1.5.1 — 시즌 레이스 로컬 패치 (2026-09-28)
 
 - 기존 심화 비교에 실제 FanGraphs 범위 fWAR 레이스 탭 확장.
 - Preview/Full detail, ID 엄격 매칭, 날짜축·캐시·취소, 재생·슬라이더·효과.
 - 실제 기록과 분리한 가상 시연 창, PNG/JPEG 정지 이미지 저장.
-- 상세 검증과 제약: [패치노트](docs/PATCH_v1.5.1.md), [가이드](docs/SEASON_RACE_GUIDE_KO.md).
+- 상세 검증과 제약: [패치노트](docs/history/PATCH_v1.5.1.md), [가이드](docs/history/SEASON_RACE_GUIDE_KO.md).
 - main commit/push/merge/release 없음.
 
 # Changelog
@@ -71,7 +83,7 @@
 - Stripped MLB locale SEO suffixes such as `Stats, Age, Position...` before caching display names.
 - Added persistent accent palettes: Classic Blue, Midnight Gold, Obsidian Purple, Magenta White and Emerald, independent of Light/Dark mode.
 - Preserved MLBAM/English identity for FanGraphs, Baseball-Reference, Savant and MLB Stats API matching.
-- Details: [v1.5 patch notes](docs/PATCH_v1.5.md).
+- Details: [v1.5 patch notes](docs/history/PATCH_v1.5.md).
 
 ## 1.41
 
@@ -80,7 +92,7 @@
 - Added Hye-Seong Kim 2026 display-team override `LAD`.
 - Corrected Tsung-Che Cheng Korean display to `정쭝저`; the previous spelling remains a search alias.
 - Preserved MLBAM/English identity for FanGraphs, Baseball-Reference and Savant matching.
-- Details: [v1.41 patch notes](docs/PATCH_v1.41.md).
+- Details: [v1.41 patch notes](docs/history/PATCH_v1.41.md).
 
 ## 1.40
 
@@ -88,11 +100,11 @@
 - Added English/Korean/Japanese interface and built-in metric explanation translations with immediate switching.
 - Added guarded cache cleanup, source-specific invalidation, data-location copying with SQLite backup, and private diagnostics.
 - Added settings, localization, source isolation and data-copy regression tests.
-- Details: [v1.40 patch notes](docs/PATCH_v1.40.md).
+- Details: [v1.40 patch notes](docs/history/PATCH_v1.40.md).
 
 ## 1.30
 
-상세 변경·검증 결과: [v1.30 패치 노트](docs/PATCH_v1.30.md)
+상세 변경·검증 결과: [v1.30 패치 노트](docs/history/PATCH_v1.30.md)
 
 - Hardened HTTP retries (408/425/429/5xx only), Retry-After, jitter, timeout and bounded streaming responses; reuse sessions across attempts.
 - Limited B-Ref archives by total expanded size, entry count and compression ratio; local import metadata now stores basename only.
@@ -105,7 +117,7 @@
 
 - Compare supports 2–4 players, Sprint Speed and integer OAA display.
 - League Position uses FanGraphs/Savant season distributions; Comparison Insights use vertical scrolling cards.
-- See `docs/PATCH_v1.23.md` for details.
+- See `docs/history/PATCH_v1.23.md` for details.
 
 ## 1.22
 

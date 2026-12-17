@@ -1,41 +1,31 @@
-# ⚾ Dugout Atlas
+# Dugout Atlas
 
-MLB 경기와 선수 데이터를 한 화면에서 탐색하는 Windows 데스크톱 앱입니다. 시즌 중에는 경기와 라인업을 확인하고, 비시즌에는 즐겨찾기 선수와 지난 시즌 기록을 비교할 수 있습니다.
+[English](README.md) · 한국어 · [日本語](README.ja.md)
 
-**[Windows 다운로드](https://github.com/dhtjr1236-eng/dugout-atlas/releases/download/v1.95/DugoutAtlas-v1.95-Setup.exe)** · [English](README.md) · [사용 가이드](docs/USER_GUIDE.md) · [변경 내역](CHANGELOG.md) · [전체 릴리스](https://github.com/dhtjr1236-eng/dugout-atlas/releases)
+Dugout Atlas는 MLB 경기 기록에서 출발해 선수의 시즌 성적과 투구·타격 데이터를 함께 살펴보는 Windows 데스크톱 앱입니다.
 
-[공개 v1.95 릴리스 및 배포 파일](https://github.com/dhtjr1236-eng/dugout-atlas/releases/tag/v1.95)
+**[Windows x64 다운로드](https://github.com/dhtjr1236-eng/dugout-atlas/releases/latest)** · [설치와 데이터 백업](docs/WINDOWS_PACKAGING_GUIDE_KO.md) · [v2.0 변경 사항](docs/PATCH_v2.0.md)
 
-[v1.95 변경 사항](docs/PATCH_v1.95.md) · [다국어 선수 검색](docs/PLAYER_SEARCH_KO.md)
+이 문서와 화면은 **v2.0** 기준입니다. 다운로드 링크는 가장 최근에 공개된 버전으로 연결됩니다. 설치 전 릴리스의 버전을 확인하세요.
 
-Windows 10/11 x64 · Python 설치 불필요
+![애런 저지의 2025년 타격 기록과 배트 트래킹, 타구 속도 분포](docs/images/player.png)
 
-## 주요 기능
+## 경기에서 시즌 기록으로
 
-- **선수 프로필:** MLB 선수 사진, 요약 카드, 타격·투구 지표와 시즌별 추이.
-- **Advanced Compare:** 선수 2~4명의 시즌을 각각 선택하고 지표와 백분위를 비교합니다. 비교표를 CSV로 저장할 수 있습니다.
-- **Season Race:** 같은 시즌의 선수 A·B와 선택한 C까지 fWAR 또는 OPS 추이로 비교하고 애니메이션을 저장합니다.
-- **경기와 라인업:** 경기 일정·점수·주자 상황과 선수별 기록을 확인합니다.
-- **오프시즌 홈:** 즐겨찾기 선수를 이름이나 팀으로 검색하고 저장된 시즌 기록을 둘러봅니다. 경기 목록은 접을 수 있습니다.
-- **테마와 언어:** 라이트·다크 테마와 Neon 액센트, 한국어·영어·일본어를 지원합니다.
+2025년 9월 6일 토론토전에서 애런 저지는 4타수 1안타를 기록했습니다. 시즌 전체로 보면 얼마나 자주 강한 타구를 만들었을까요?
 
-## 설치와 실행
+1. 날짜를 선택하고 경기 목록에서 해당 경기를 더블클릭합니다. 타격 기록에서 선수를 열거나 `Ctrl+K`로 영문·한글·일본어 이름을 검색하세요.
+2. 선수 화면에서 시즌을 확인하고 타구 속도와 강한 타구 비율을 살펴보세요. 배트 트래킹 세부 항목에서는 전체 스윙당 정타율과 컨택당 정타율을 구분합니다.
+3. **데이터 출처**에서 표본과 기록일을 확인합니다. [실제 조회 화면](docs/images/sources.png)에서 헛스윙률의 표본은 1,149회이고 배트 트래킹의 경쟁 스윙은 1,058회입니다. 서로 다른 기준으로 집계한 값입니다.
 
-1. 위의 **Windows 다운로드**에서 설치 파일을 내려받습니다.
-2. `DugoutAtlas-v1.95-Setup.exe`를 실행하고 설치 마법사의 안내를 따릅니다.
-3. 설치를 마친 뒤 Dugout Atlas를 실행합니다.
+투수는 구종별 구속과 회전수 분포를 확인하고 기준일 전후를 비교할 수 있습니다. 기준일 당일은 이후 구간에 속합니다. 비교 화면에서는 출처를 좁힐 수 있고, 고급 비교에서는 CSV를 내보내거나 같은 시즌의 기록 추이를 재생할 수 있습니다.
 
-통계와 경기 정보를 조회하려면 인터넷 연결이 필요합니다. 데이터 제공처의 응답에 따라 일부 기록이나 사진이 표시되지 않을 수 있습니다.
-업데이트하기 전에는 앱을 종료해 주세요. 설치형 앱의 사용자 데이터는 사용자 폴더에 보관됩니다.
+## 데이터가 비어 있을 때
 
-소스로 실행하려면 릴리스의 `DugoutAtlas-v1.95-source.zip`을 압축 해제한 뒤, Python 3.12 이상이 설치된 Windows에서 `install.bat`, `run.bat` 순서로 실행하세요. 배포 파일은 같은 릴리스의 `DugoutAtlas-v1.95-SHA256SUMS.txt`에서 확인할 수 있습니다.
+Baseball-Reference 조회가 차단되면 bWAR가 비어 있을 수 있습니다. fWAR와 bWAR는 계산 방법이 달라 서로 대신 쓰거나 합산하지 않습니다. 이용 권한이 있는 공식 WAR 파일이 있다면 **데이터 출처**에서 가져오세요. `F5`는 새로고침 버튼과 같은 동작입니다.
 
-## 데이터와 출처
+설치판에는 Python이 포함됩니다. 소스 실행은 Python 3.13 x64에서 `install.bat`으로 환경과 테스트를 준비한 뒤 `run.bat`을 실행하세요.
 
-Dugout Atlas는 MLB Stats API, FanGraphs, Baseball-Reference, Baseball Savant / Statcast를 사용합니다. 일부 출처가 실패해도 성공한 출처의 데이터는 계속 표시합니다.
+[Windows 빌드와 검증](docs/WINDOWS_INSTALLER_BUILD_KO.md) · [시스템 구조](ARCHITECTURE.md) · [지표 산출 기준](docs/ANALYSIS.md) · [변경 이력](CHANGELOG.md)
 
-저장 위치와 출처 동작은 [사용자 가이드](docs/USER_GUIDE.md)와 [아키텍처 문서](ARCHITECTURE.md)를 참고하세요.
-
----
-
-MLB, FanGraphs, Baseball-Reference, Baseball Savant의 공식 클라이언트가 아닙니다.
+MLB 및 데이터 제공처와 독립적으로 개발한 앱입니다. 온라인 조회는 제공처의 접근 정책과 응답 상태에 영향을 받습니다.

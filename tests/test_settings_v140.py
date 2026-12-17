@@ -88,7 +88,11 @@ def test_data_location_copies_sqlite_and_keeps_original(tmp_path, monkeypatch):
     monkeypatch.setattr(settings_service, 'RUNTIME_ROOT', root)
     monkeypatch.setattr(settings_service, 'DATA_DIR', data)
     destination = tmp_path / 'new'
+    override = root / "config/player_names_override.json"
+    override.parent.mkdir()
+    override.write_text('{"players": []}', encoding="utf-8")
     settings_service.copy_data_location(str(destination), db)
+    assert (destination / "config" / override.name).read_bytes() == override.read_bytes()
     copied = SQLiteManager(destination / 'data' / db.db_path.name)
     assert copied.get_player_stats(7, 'baseball_reference_v8', 2026, 'batter', 1)['bWAR'] == 3.5
     assert (data / 'favorites.json').exists()

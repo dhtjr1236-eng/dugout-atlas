@@ -93,6 +93,8 @@ def _locale_terms(pid, entry):
                 yield from _terms((value,), quality=1)  # old pronunciation is a search hint only
         elif names.is_mlb_locale_profile(source, pid, lang):
             yield from _terms((value,))
+            if lang == "ko" and names.is_mlb_locale_profile(entry.get("ja_source"), pid, "ja"):
+                yield from _terms((entry.get("ko_legacy_alias"),), quality=1)
 
 
 class _Directory:

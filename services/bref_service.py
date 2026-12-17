@@ -17,7 +17,7 @@ from bs4 import BeautifulSoup, Comment
 from database.sqlite_manager import SQLiteManager
 from services.base_http import HttpError, sync_get_text
 from services.bref_local_store import BREF_DATA_PAGE, BRefLocalStore
-from services.dataframe_utils import first_existing, row_to_dict
+from services.dataframe_utils import first_existing, numeric, row_to_dict
 from services.freshness import source_ttl_days
 from services.stat_rules import finite, player_rows, scoped, season_row
 from services import provider_cache
@@ -376,13 +376,8 @@ class BaseballReferenceService:
 
     @staticmethod
     def _numeric(value: Any, *, integer: bool = False) -> float | int | None:
-        if value is None or pd.isna(value):
-            return None
-        try:
-            number = float(value)
-        except (TypeError, ValueError):
-            return None
-        return int(round(number)) if integer else number
+        number = numeric(value)
+        return int(round(number)) if integer and number is not None else number
 
     @provider_cache.sourced("Baseball-Reference")
     def get_bwar(

@@ -4,7 +4,6 @@ import importlib
 import json
 import logging
 import re
-import time
 import unicodedata
 from calendar import monthrange
 from datetime import UTC, date, datetime
@@ -12,15 +11,13 @@ from typing import Any
 from urllib.parse import urlencode
 
 import pandas as pd
-import requests
 
-from config.settings import SETTINGS
 from database.sqlite_manager import SQLiteManager
-from services.base_http import HttpError, _retry_after
+from services.base_http import HttpError, sync_get_json
 from services import provider_cache
 from services.dataframe_utils import first_existing, row_to_dict
 from services.freshness import source_ttl_days
-from services.stat_rules import FG_IDS, MLB_IDS, WRC_PLUS, metric, player_rows, points, scoped, season_row
+from services.stat_rules import FG_IDS, MLB_IDS, WRC_PLUS, finite, metric, player_rows, points, scoped, season_row
 
 LOGGER = logging.getLogger(__name__)
 FG_LEADERS_URL = "https://www.fangraphs.com/api/leaders/major-league/data"
@@ -114,48 +111,8 @@ class FanGraphsService:
 
     @staticmethod
     def _request_json(url: str, params: dict[str, Any]) -> dict[str, Any]:
-        headers = {
-            "User-Agent": FG_USER_AGENT,
-            "Accept": "application/json",
-        }
-        last_error: Exception | None = None
-        for attempt in range(1, SETTINGS.request_retries + 1):
-            try:
-                response = requests.get(
-                    url,
-                    params=params,
-                    headers=headers,
-                    timeout=SETTINGS.request_timeout_seconds,
-                )
-                if response.status_code == 403:
-                    raise HttpError(
-                        "FanGraphs rejected the mobile-app request (HTTP 403). "
-                        "Its Cloudflare access policy may have changed.", status=403
-                    )
-                if response.status_code == 429:
-                    raise HttpError("FanGraphs rate limited this client (HTTP 429).", status=429,
-                                    retry_after=_retry_after(getattr(response, "headers", {}).get("Retry-After")))
-                response.raise_for_status()
-                payload = response.json()
-                if not isinstance(payload, dict):
-                    raise HttpError(f"Expected FanGraphs JSON object from {url}")
-                return payload
-            except (requests.RequestException, ValueError, HttpError) as exc:
-                last_error = exc
-                LOGGER.warning(
-                    "FanGraphs GET failed attempt %s/%s: %s (%s)",
-                    attempt,
-                    SETTINGS.request_retries,
-                    url,
-                    exc,
-                )
-                if isinstance(exc, HttpError) and ("403" in str(exc) or "429" in str(exc)):
-                    break
-                if attempt < SETTINGS.request_retries:
-                    time.sleep(min(2 ** (attempt - 1), 4))
-        if isinstance(last_error, HttpError):
-            raise last_error
-        raise HttpError(str(last_error or "Unknown FanGraphs HTTP error"))
+        # The shared provider cache owns 429 cooldowns; avoid a second request.
+        return sync_get_json(url, params=params, user_agent=FG_USER_AGENT, retry_rate_limit=False)
 
     def _leaderboard_url(
         self,
@@ -610,9 +567,11 @@ class FanGraphsService:
         """
         normalized = period.strip().lower()
         if normalized == "yearly":
-            history = self.get_history(player_id, full_name, max(2002, int(season) - 5), int(season), pitcher)
-            return [{"Period": str(row.get("Season")), **row} for row in history
-                    if row.get("Season") is not None and int(row.get("Season")) == int(season)]
+            start, end = max(2002, int(season) - 5), int(season)
+            history = self.get_history(player_id, full_name, start, end, pitcher)
+            return [{**row, "Period": str(int(year))} for row in history
+                    if (year := finite(row.get("Season"))) is not None
+                    and year.is_integer() and start <= year <= end]
         if normalized not in {"monthly", "daily"}:
             raise ValueError(f"Unsupported FanGraphs trend period: {period}")
 

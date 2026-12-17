@@ -32,17 +32,17 @@ DARK_TOKENS: dict[str, str] = {
 }
 
 LIGHT_TOKENS: dict[str, str] = {
-    "--color-bg": "#F5F7FB",
+    "--color-bg": "#F7F7F8",
     "--color-surface": "#FFFFFF",
-    "--color-surface-muted": "#F8FAFC",
+    "--color-surface-muted": "#F7F7F8",
     "--color-surface-selected": "#EFF6FF",
     "--color-text": "#172033",
-    "--color-text-muted": "#64748B",
-    "--color-text-subtle": "#94A3B8",
-    "--color-border": "#D9E1EC",
-    "--color-border-strong": "#CBD5E1",
-    "--color-primary": "#2563EB",
-    "--color-primary-hover": "#1D4ED8",
+    "--color-text-muted": "#4F5C70",
+    "--color-text-subtle": "#606B7D",
+    "--color-border": "#DEE2E9",
+    "--color-border-strong": "#C5CCD8",
+    "--color-primary": "#002FA7",
+    "--color-primary-hover": "#00237C",
     "--color-primary-soft": "#DBEAFE",
     "--color-success": "#16A34A",
     "--color-warning": "#D97706",
@@ -59,10 +59,10 @@ ACCENT_OVERRIDES: dict[str, dict[str, dict[str, str]]] = {
             "--color-surface-selected": "#1C2B42",
         },
         "light": {
-            "--color-primary": "#2563EB",
-            "--color-primary-hover": "#1D4ED8",
-            "--color-primary-soft": "#DBEAFE",
-            "--color-surface-selected": "#EFF6FF",
+            "--color-primary": "#002FA7",
+            "--color-primary-hover": "#00237C",
+            "--color-primary-soft": "#DCE6FC",
+            "--color-surface-selected": "#ECF2FF",
         },
     },
 
@@ -74,8 +74,8 @@ ACCENT_OVERRIDES: dict[str, dict[str, dict[str, str]]] = {
             "--color-surface-selected": "#29251D",
         },
         "light": {
-            "--color-primary": "#A97516",
-            "--color-primary-hover": "#8A5E0F",
+            "--color-primary": "#85590D",
+            "--color-primary-hover": "#71490A",
             "--color-primary-soft": "#FFF3D6",
             "--color-surface-selected": "#FFF8E8",
         },
@@ -119,8 +119,8 @@ ACCENT_OVERRIDES: dict[str, dict[str, dict[str, str]]] = {
             "--color-surface-selected": "#17342E",
         },
         "light": {
-            "--color-primary": "#059669",
-            "--color-primary-hover": "#047857",
+            "--color-primary": "#047857",
+            "--color-primary-hover": "#065F46",
             "--color-primary-soft": "#D1FAE5",
             "--color-surface-selected": "#ECFDF5",
         },
@@ -173,7 +173,8 @@ def tokens_for(
         "--color-hud-grid": base["--color-border"],
         "--color-panel-top": base["--color-surface-selected"] if chosen == "neon" else base["--color-surface"],
         "--kpi-font-size": "32pt" if chosen == "neon" else "20pt",
-        "--panel-radius": "3px" if chosen == "neon" else "12px",
+        "--panel-radius": "7px",
+        "--on-primary": "#0B1120" if theme == "dark" else "#FFFFFF",
     })
 
     return base

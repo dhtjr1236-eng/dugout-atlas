@@ -74,7 +74,7 @@ def test_player_profile_keeps_installed_season_selector_and_reflows(language):
     view = PlayerView()
     try:
         assert view.identity_layout.indexOf(view.player_name_row) >= 0
-        assert view.profile_heading.text() == tr('01 / PLAYER PROFILE')
+        assert view.profile_heading.text() == tr('Player profile')
         assert view.layout.indexOf(view.analysis_panel) < view.layout.indexOf(view.advanced_box)
         view.resize(700, 900)
         view.show()

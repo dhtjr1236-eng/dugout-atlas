@@ -1,12 +1,14 @@
 """Offline animation export, isolated from Qt and the live chart renderer."""
 from __future__ import annotations
 
+from contextlib import closing
 from dataclasses import dataclass
 import multiprocessing as mp
 import os
 from pathlib import Path
 import tempfile
 import threading
+from time import sleep
 from collections.abc import Callable
 
 from PIL import GifImagePlugin, Image, ImageChops, ImageDraw, ImageFont, features
@@ -88,37 +90,37 @@ def render_frame(snapshot: RaceSnapshot, index: int, width: int) -> Image.Image:
         draw.line((left,y,right,y), fill=grid)
         text(9, y/scale-9, f'{value:.3f}', 14)
     # Separate plot layer provides true clipping when a manual axis excludes values.
-    layer = Image.new('RGB', (right-left+1, bottom-top+1), bg)
-    painter = ImageDraw.Draw(layer)
-    for k in range(5):
-        y = (bottom-top)*k/4
-        painter.line((0,y,right-left,y), fill=grid)
-    for i, values in enumerate(snapshot.values):
-        previous = None
-        for j, value in enumerate(values[:index+1]):
-            if value is None:
-                previous = None
-                continue
-            x,y = xy(j,value); point=(x-left,y-top)
-            if previous is not None:
-                if snapshot.accent == 'neon' and snapshot.dark:
-                    rgb = tuple(int(colors[i][k:k+2], 16) for k in (1,3,5))
-                    background = tuple(int(bg[k:k+2],16) for k in (1,3,5))
-                    halo = tuple(round(a*.18+b*.82) for a,b in zip(rgb,background))
-                    painter.line((*previous,*point), fill=halo, width=max(4,int(9*scale)))
-                painter.line((*previous,*point), fill=colors[i], width=max(2,int(3*scale)))
-            previous=point
-        value=values[index]
-        if value is not None:
-            x,y=xy(index,value); x-=left; y-=top
-            if low <= value <= high:
-                r=6*scale
-                painter.ellipse((x-r,y-r,x+r,y+r),fill=colors[i])
-            else:
-                y=0 if value>high else bottom-top
-                direction=1 if value>high else -1
-                painter.polygon([(x,y),(x-7,y+direction*12),(x+7,y+direction*12)],fill=colors[i])
-    im.paste(layer,(left,top))
+    with closing(Image.new('RGB', (right-left+1, bottom-top+1), bg)) as layer:
+        painter = ImageDraw.Draw(layer)
+        for k in range(5):
+            y = (bottom-top)*k/4
+            painter.line((0,y,right-left,y), fill=grid)
+        for i, values in enumerate(snapshot.values):
+            previous = None
+            for j, value in enumerate(values[:index+1]):
+                if value is None:
+                    previous = None
+                    continue
+                x,y = xy(j,value); point=(x-left,y-top)
+                if previous is not None:
+                    if snapshot.accent == 'neon' and snapshot.dark:
+                        rgb = tuple(int(colors[i][k:k+2], 16) for k in (1,3,5))
+                        background = tuple(int(bg[k:k+2],16) for k in (1,3,5))
+                        halo = tuple(round(a*.18+b*.82) for a,b in zip(rgb,background))
+                        painter.line((*previous,*point), fill=halo, width=max(4,int(9*scale)))
+                    painter.line((*previous,*point), fill=colors[i], width=max(2,int(3*scale)))
+                previous=point
+            value=values[index]
+            if value is not None:
+                x,y=xy(index,value); x-=left; y-=top
+                if low <= value <= high:
+                    r=6*scale
+                    painter.ellipse((x-r,y-r,x+r,y+r),fill=colors[i])
+                else:
+                    y=0 if value>high else bottom-top
+                    direction=1 if value>high else -1
+                    painter.polygon([(x,y),(x-7,y+direction*12),(x+7,y+direction*12)],fill=colors[i])
+        im.paste(layer,(left,top))
     text(76,448,snapshot.dates[0],14)
     text(810,448,snapshot.dates[-1],14)
     text(24,480,snapshot.footer,15)
@@ -154,7 +156,7 @@ def _gif_delta_tile(frame: Image.Image, delta: Image.Image, box):
     return tile, {}
 
 
-def _write_gif(snapshot: RaceSnapshot, options: AnimationOptions, path: str, connection) -> None:
+def _write_gif(snapshot: RaceSnapshot, options: AnimationOptions, path: str, connection, stop=None) -> None:
     """Stream opaque chart frames, retaining one pending tile for duplicate delays.
 
     Pillow's save_all buffers the whole animation even with a frame generator.
@@ -172,6 +174,8 @@ def _write_gif(snapshot: RaceSnapshot, options: AnimationOptions, path: str, con
     try:
         with open(path, 'wb') as output:
             for frame in range(total):
+                if stop is not None and stop():
+                    return
                 index = round(frame * (len(snapshot.dates) - 1) / (total - 1))
                 if index != last_index:
                     with render_frame(snapshot, index, options.width) as image:
@@ -215,26 +219,58 @@ def _write_gif(snapshot: RaceSnapshot, options: AnimationOptions, path: str, con
             previous_rgb.close()
 
 
+def _write_webp(snapshot: RaceSnapshot, options: AnimationOptions, path: str, connection, stop=None) -> None:
+    """Give Pillow one lazy multiframe source, not a list of raw images.
+
+    Pillow 13 materializes append_images even if it is a generator, but seeks
+    multiframe sources on demand. Keep only the first and current RGB image.
+    """
+    total = options.seconds * options.fps
+
+    class RemainingFrames:
+        mode = "RGB"
+        n_frames = total - 1
+        image: Image.Image | None = None
+
+        def close(self):
+            if self.image is not None:
+                self.image.close()
+                self.image = None
+
+        def seek(self, frame):
+            self.close()
+            if stop is not None and stop():
+                raise InterruptedError("WebP export cancelled")
+            index = round((frame + 1) * (len(snapshot.dates) - 1) / (total - 1))
+            self.image = render_frame(snapshot, index, options.width)
+            connection.send(("render", frame + 2, total))
+            if frame + 2 == total:
+                connection.send(("encode", total, total))
+
+        def getim(self):
+            return self.image.getim()
+
+    with closing(render_frame(snapshot, 0, options.width)) as first, closing(RemainingFrames()) as rest:
+        connection.send(("render", 1, total))
+        first.save(path, format="WEBP", save_all=True, append_images=[rest],
+                   duration=1000 // options.fps, loop=0 if options.loop else 1,
+                   lossless=True, method=3)
+
+
 def _encode(snapshot: RaceSnapshot, options: AnimationOptions, path: str, connection) -> None:
     """Child process: cancellation can terminate even a busy image encoder."""
     total = options.seconds * options.fps
+    stop = connection.poll  # The reverse channel carries only a cancellation request.
     try:
         if options.format == 'GIF':
-            _write_gif(snapshot, options, path, connection)
+            _write_gif(snapshot, options, path, connection, stop)
         else:
-            # WebP keeps its existing lossless animation codec and loop semantics.
-            frames = []
-            for frame in range(total):
-                index = round(frame * (len(snapshot.dates) - 1) / (total - 1))
-                frames.append(render_frame(snapshot, index, options.width))
-                connection.send(('render', frame + 1, total))
-            connection.send(('encode', total, total))
-            frames[0].save(path, format=options.format, save_all=True, append_images=frames[1:],
-                           duration=1000 // options.fps, loop=0 if options.loop else 1,
-                           lossless=True, method=3)
-        connection.send(('done', total, total))
+            _write_webp(snapshot, options, path, connection, stop)
+        if not stop():
+            connection.send(('done', total, total))
     except Exception as exc:
-        connection.send(('error', type(exc).__name__, 0))
+        if not stop():
+            connection.send(('error', type(exc).__name__, 0))
     finally:
         connection.close()
 
@@ -254,7 +290,7 @@ def export_animation(snapshot: RaceSnapshot, options: AnimationOptions, destinat
     handle, temporary=tempfile.mkstemp(prefix='.race-',suffix='.tmp',dir=destination.parent)
     os.close(handle)
     context=mp.get_context('spawn')
-    receiver,sender=context.Pipe(duplex=False)
+    receiver,sender=context.Pipe(duplex=True)
     process=context.Process(target=_encode,args=(snapshot,options,temporary,sender),daemon=True)
     started=False
     success=False
@@ -284,8 +320,24 @@ def export_animation(snapshot: RaceSnapshot, options: AnimationOptions, destinat
         return True
     finally:
         if started:
+            # Let the encoder unwind and release its file before terminating a
+            # stuck native codec. Windows may briefly keep a sharing lock after exit.
+            if not success and process.is_alive():
+                try:
+                    receiver.send_bytes(b"cancel")
+                except (EOFError, OSError):
+                    pass  # Child closed its end between is_alive() and send.
+            process.join(timeout=0.75)
             if process.is_alive():
                 process.terminate()
-            process.join()
+                process.join()
+            process.close()
         receiver.close(); sender.close()
-        Path(temporary).unlink(missing_ok=True)
+        for attempt in range(6):
+            try:
+                Path(temporary).unlink(missing_ok=True)
+                break
+            except PermissionError as exc:
+                if getattr(exc, "winerror", None) != 32 or attempt == 5:
+                    raise
+                sleep(0.025 * (2 ** attempt))

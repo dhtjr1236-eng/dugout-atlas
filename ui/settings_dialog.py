@@ -5,15 +5,16 @@ from config.paths import exports_dir, is_frozen
 import json
 import sqlite3
 
-from PyQt6.QtCore import QTimer, QUrl
-from PyQt6.QtGui import QDesktopServices
+from PyQt6.QtCore import QTimer, QUrl, Qt
+from PyQt6.QtGui import QColor, QDesktopServices, QIcon, QPainter, QPixmap
 from PyQt6.QtWidgets import (QComboBox, QCheckBox, QDialog, QDialogButtonBox, QFileDialog,
     QFormLayout, QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPushButton, QSpinBox,
-    QTabWidget, QVBoxLayout, QWidget, QPlainTextEdit)
+    QScrollArea, QTabWidget, QVBoxLayout, QWidget, QPlainTextEdit)
 
 from config.i18n import LANGUAGES, set_language, tr, translate_widgets
 from config.preferences import read_preferences, save_preferences
 from config.settings import RUNTIME_ROOT
+from config.theme_tokens import tokens_for
 from services.settings_service import SOURCES, clear_cache, copy_data_location, diagnostics, export_diagnostics
 
 
@@ -24,12 +25,18 @@ class SettingsDialog(QDialog):
         self.values = read_preferences()
         self.needs_refresh = False
         self.setWindowTitle(tr('Settings'))
-        self.resize(720, 500)
+        screen = self.screen().availableGeometry()
+        self.resize(min(720, screen.width() - 32), min(630, screen.height() - 64))
         root = QVBoxLayout(self)
+        root.setContentsMargins(18, 8, 18, 16)
         tabs = QTabWidget()
         root.addWidget(tabs)
         general = QWidget()
         form = QFormLayout(general)
+        form.setContentsMargins(10, 14, 12, 12)
+        form.setHorizontalSpacing(24)
+        form.setVerticalSpacing(9)
+        form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
         self.refresh = self._spin(self.values['refresh_seconds'], 15, 3600)
         self.player_refresh = self._spin(self.values['player_refresh_seconds'], 60, 3600)
         self.notifications = QCheckBox(tr('Game notifications'))
@@ -51,18 +58,20 @@ class SettingsDialog(QDialog):
         ):
             self.accent.addItem(label, key)
         self.accent.setCurrentIndex(self.accent.findData(window.theme_manager.current_accent))
+        self._original_theme = window.theme_manager.current_theme
         self._original_accent = window.theme_manager.current_accent
-        self.accent.currentIndexChanged.connect(
-            lambda _index: window.theme_manager.set_accent(str(self.accent.currentData() or "blue"), animate=False)
-        )
+        self._swatches()
+        self.theme.currentIndexChanged.connect(self._preview)
+        self.accent.currentIndexChanged.connect(self._preview)
         self.font = self._spin(self.values['font_scale'], 80, 160)
         self.font.setSingleStep(10)
         self.language = QComboBox()
         for code, label in LANGUAGES.items():
             self.language.addItem(label, code)
         self.language.setCurrentIndex(self.language.findData(self.values['language']))
-        form.addRow(tr('Game refresh interval (seconds)'), self.refresh)
-        form.addRow(tr('Player refresh interval (seconds)'), self.player_refresh)
+        appearance = QLabel(tr('Appearance'))
+        appearance.setObjectName('homeSection')
+        form.addRow(appearance)
         form.addRow(tr('Theme'), self.theme)
         form.addRow(tr('Accent color / style'), self.accent)
         form.addRow(tr('Font size (%)'), self.font)
@@ -73,12 +82,18 @@ class SettingsDialog(QDialog):
         self.portrait_source.setCurrentIndex(self.portrait_source.findData(self.values['portrait_source']))
         self.portrait_source.setToolTip(tr('Saved photos only uses existing images without downloading. Missing photos use an illustration.'))
         form.addRow(tr('Player photo source'), self.portrait_source)
-        form.addRow(self.notifications)
         form.addRow(self.reduce_motion)
         note = QLabel(tr('Interface labels and built-in explanations switch immediately. Player names, metric abbreviations and provider text are preserved.'))
         note.setWordWrap(True)
+        note.setObjectName('subtitle')
         form.addRow(note)
-        tabs.addTab(general, tr('General'))
+        refresh_heading = QLabel(tr('Refresh'))
+        refresh_heading.setObjectName('homeSection')
+        form.addRow(refresh_heading)
+        form.addRow(tr('Game refresh interval (seconds)'), self.refresh)
+        form.addRow(tr('Player refresh interval (seconds)'), self.player_refresh)
+        form.addRow(self.notifications)
+        tabs.addTab(self._page(general), tr('General'))
 
         data = QWidget()
         layout = QVBoxLayout(data)
@@ -112,7 +127,7 @@ class SettingsDialog(QDialog):
         row.addWidget(self.reload)
         layout.addLayout(row)
         layout.addStretch()
-        tabs.addTab(data, tr('Data'))
+        tabs.addTab(self._page(data), tr('Data'))
         diagnostic_page = QWidget()
         diagnostic_layout = QVBoxLayout(diagnostic_page)
         report = QPlainTextEdit()
@@ -126,6 +141,7 @@ class SettingsDialog(QDialog):
         root.addWidget(self.status)
         buttons = QDialogButtonBox()
         self.save_button = buttons.addButton(tr('Save'), QDialogButtonBox.ButtonRole.AcceptRole)
+        self.save_button.setProperty('primary', True)
         buttons.addButton(tr('Cancel'), QDialogButtonBox.ButtonRole.RejectRole)
         buttons.accepted.connect(self._save)
         buttons.rejected.connect(self.reject)
@@ -134,6 +150,33 @@ class SettingsDialog(QDialog):
         self.guard.timeout.connect(self._update_busy)
         self.guard.start(300)
         self._update_busy()
+
+    @staticmethod
+    def _page(content):
+        # Keep Save and Cancel on screen at 160% or on a notebook display.
+        page = QScrollArea()
+        page.setWidgetResizable(True)
+        page.setFrameShape(QScrollArea.Shape.NoFrame)
+        page.setWidget(content)
+        return page
+
+    def _swatches(self):
+        for index in range(self.accent.count()):
+            tokens = tokens_for(self.theme.currentData(), self.accent.itemData(index))
+            pixmap = QPixmap(36, 36)
+            pixmap.fill(Qt.GlobalColor.transparent)
+            painter = QPainter(pixmap)
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(tokens['--color-primary']))
+            painter.drawEllipse(4, 4, 28, 28)
+            painter.end()
+            pixmap.setDevicePixelRatio(2)
+            self.accent.setItemIcon(index, QIcon(pixmap))
+
+    def _preview(self):
+        self._swatches()
+        self.window.theme_manager.set_appearance(self.theme.currentData(), self.accent.currentData())
 
     @staticmethod
     def _spin(value, low, high):
@@ -198,10 +241,9 @@ class SettingsDialog(QDialog):
         QMessageBox.warning(self, tr('Settings'), tr('Operation failed. Check folder permissions and try again.'))
 
     def reject(self) -> None:
-        try:
-            self.window.theme_manager.set_accent(self._original_accent, animate=False)
-        except Exception:
-            pass
+        manager = self.window.theme_manager
+        if (manager.current_theme, manager.current_accent) != (self._original_theme, self._original_accent):
+            manager.set_appearance(self._original_theme, self._original_accent)
         super().reject()
 
     def _save_blocked(self):
@@ -233,14 +275,12 @@ class SettingsDialog(QDialog):
                 self._failed()
             return
         manager = self.window.theme_manager
-        theme = self.theme.currentData()
-        manager.settings.setValue('dugout-atlas-theme', theme)
-        manager.settings.sync()
         manager.font_scale = values['font_scale']
-        manager.set_accent(str(self.accent.currentData() or "blue"), animate=False)
         previous_language = str(self.values.get('language', 'en'))
         set_language(values['language'])
-        manager.apply(theme, animate=False)
+        manager.set_appearance(self.theme.currentData(), self.accent.currentData(), save=True)
+        self._original_theme = manager.current_theme
+        self._original_accent = manager.current_accent
         from PyQt6.QtWidgets import QApplication
         motion = getattr(QApplication.instance(), 'motion_manager', None)
         if motion is not None:

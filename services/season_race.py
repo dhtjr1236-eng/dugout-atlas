@@ -65,7 +65,7 @@ class Point:
 
 
 def season_axis(payload: dict, season: int, today: date | None = None) -> SeasonAxis:
-    """Use the literal calendar portion of MLB gameDate; never localize timestamps.
+    """Use MLB's official game day, falling back to legacy gameDate feeds.
 
     Only complete dates before today are sampled. This conservative cutoff avoids
     mixing a completed afternoon game with an unfinished evening game.
@@ -76,7 +76,7 @@ def season_axis(payload: dict, season: int, today: date | None = None) -> Season
         for game in bucket.get('games', []):
             if game.get('gameType') != 'R':
                 continue
-            raw = str(game.get('gameDate', ''))[:10]
+            raw = str(game.get('officialDate') or game.get('gameDate') or '')[:10]
             try:
                 d = date.fromisoformat(raw)
             except ValueError:
@@ -202,14 +202,10 @@ def peak(points: dict[str, Point]) -> Point | None:
 
 def drawdown(points: dict[str, Point], day: str) -> bool:
     current = points.get(day)
-    ordered = sorted((p for p in points.values() if p.day <= day), key=lambda p: p.day)
-    if current is None or len(ordered) < 2:
+    if current is None:
         return False
-    local_peak = ordered[0].war
-    for before, after in zip(ordered, ordered[1:]):
-        if after.war > before.war:
-            local_peak = after.war
-    return local_peak - current.war >= FOG_DRAWDOWN
+    high_water = max((p.war for p in points.values() if p.day < day), default=current.war)
+    return high_water - current.war >= FOG_DRAWDOWN
 
 
 class RaceService:

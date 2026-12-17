@@ -45,12 +45,27 @@ class PackagingSmoke:
             result['version'] = SETTINGS.app_version
             assert result['version'] == app.applicationVersion()
             assert window.windowTitle().endswith(f"v{result['version']}")
-            for name in ('config/translations.json', 'config/theme.qss', 'config/brand_logo.png', 'config/player_names_verified.json', 'database/schema.sql'):
+            for name in ('config/translations.json', 'config/theme.qss', 'config/brand_logo.png', 'config/player_names_verified.json',
+                         'config/chevron_up.svg', 'config/chevron_down.svg', 'database/schema.sql'):
                 assert resource_path(name).is_file(), name
             assert DB_PATH.resolve().is_relative_to(self.runtime.resolve()), str(DB_PATH)
             with db.connection() as connection:
                 assert connection.execute('SELECT 1').fetchone()[0] == 1
             result['checks'].append('resources and isolated SQLite')
+            from services.bref_service import BaseballReferenceService
+            tables = BaseballReferenceService._tables_from_html(
+                '<html><body><!--<table><tr><th>WAR</th></tr>'
+                '<tr><td>2.5</td></tr></table>--></body></html>')
+            assert len(tables) == 1 and float(tables[0].iloc[0]['WAR']) == 2.5
+            result['checks'].append('Baseball-Reference comment table via lxml')
+            if app.platformName() == 'offscreen' and sys.platform == 'win32':
+                # Qt's offscreen plugin can start without the Windows font database.
+                from PyQt6.QtGui import QFontDatabase
+                for filename in ('segoeui.ttf', 'segoeuib.ttf', 'seguisb.ttf', 'malgun.ttf',
+                                 'malgunbd.ttf', 'meiryo.ttc', 'YuGothM.ttc'):
+                    font = Path(os.environ['SystemRoot']) / 'Fonts' / filename
+                    if font.exists():
+                        QFontDatabase.addApplicationFont(str(font))
             window.theme_manager.set_accent('neon')
             for theme in ('light', 'dark'):
                 window.theme_manager.apply(theme, animate=False)
@@ -84,6 +99,19 @@ class PackagingSmoke:
             assert toggle.text() == 'fWAR' and float(card.value_label.text()) == 0
             assert card.provider_label.text() == 'FanGraphs'
             result['checks'].append('compact pitcher analysis and bidirectional WAR display')
+
+            window.bref_button.click()
+            app.processEvents()
+            guide = window.bref_drawer
+            assert guide.isVisible() and window.bref_import_button.isVisible()
+            assert [line.name for line in guide.lines] == [
+                'MLB.com', 'Baseball Savant', 'FanGraphs', 'Baseball-Reference']
+            assert 'fWAR 0.00' in guide.lines[2].metrics and 'bWAR -0.75' in guide.lines[3].metrics
+            if not window.grab().save(str(self.report.with_name('sources.png'))):
+                raise RuntimeError('Could not capture the data sources drawer')
+            window.bref_button.click()
+            app.processEvents()
+            result['checks'].append('four independent sources and B-Ref import controls')
 
             chart = ModernSplineChart()
             chart.plot_trend([1, 2, 3, 4], [.7, .8, .75, .9], 'OPS')

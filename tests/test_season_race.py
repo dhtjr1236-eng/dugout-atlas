@@ -159,9 +159,11 @@ def test_transport_timeout_has_bounded_retries(monkeypatch):
     import services.fangraphs_service as fg
     calls=[]
     def timeout(*a,**k):calls.append(1);raise requests.Timeout('timeout')
-    monkeypatch.setattr(fg.requests,'get',timeout);monkeypatch.setattr(fg.time,'sleep',lambda _:None)
-    with pytest.raises(Exception,match='timeout'):fg.FanGraphsService._request_json('url',{})
-    assert len(calls)==fg.SETTINGS.request_retries
+    from services import base_http
+    monkeypatch.setattr(requests.Session, 'get', timeout)
+    monkeypatch.setattr(base_http.time, 'sleep', lambda _:None)
+    with pytest.raises(Exception,match='timeout'):fg.FanGraphsService._request_json(fg.FG_LEADERS_URL,{})
+    assert len(calls)==base_http.SETTINGS.request_retries
 
 
 def test_preview_then_full_requests_only_missing(service,monkeypatch):

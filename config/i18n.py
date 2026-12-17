@@ -9,13 +9,18 @@ _language = 'en'
 _phrases = {}
 _pattern = None
 _rows = json.loads(resource_path('config', 'translations.json').read_text(encoding='utf-8'))
-_exact = {text: row for row in _rows for text in row.values()}
+# English is the stable key. A rendered string can belong to several rows.
+# Unbound legacy labels use the first catalog match, never the last raw stat key.
+_exact = {row["en"]: row for row in _rows}
+for _row in _rows:
+    for _text in _row.values():
+        _exact.setdefault(_text, _row)
 
 
 def set_language(language: str) -> None:
     global _language, _phrases, _pattern
     _language = language if language in LANGUAGES else 'en'
-    _phrases = {source: row[_language] for row in _rows for source in row.values()
+    _phrases = {source: row[_language] for source, row in _exact.items()
                 if (len(source) >= 5 or source != source.strip()) and source != row[_language] and (' ' in source or any(ord(c) > 127 for c in source))}
     pattern = '|'.join((r'(?<![A-Za-z])' if s[0].isascii() and s[0].isalpha() else '')
                        + re.escape(s) + (r'(?![A-Za-z])' if s[-1].isascii() and s[-1].isalpha() else '')
@@ -48,6 +53,33 @@ def tr_list(items):
     return [tr(item) for item in items]
 
 
+def bind_translation(widget, source: str, field: str = "text") -> None:
+    """Record an authored label even when the app starts in a different locale."""
+    if not hasattr(widget, "_atlas_translations"):
+        widget._atlas_translations = {}
+    widget._atlas_translations[field] = (source, tr(source))
+
+
+def _translated(widget, field, text):
+    # Remember the last rendered value so real content changes (status messages,
+    # repopulated lists, etc.) replace old keys instead of reviving stale text.
+    saved = getattr(widget, "_atlas_translations", None)
+    if saved is not None and field in saved:
+        source, rendered = saved[field]
+        if text == rendered:
+            result = tr(source)
+            saved[field] = source, result
+            return result
+        del saved[field]
+    if not text:
+        return text
+    row = _exact.get(text)
+    if row is not None:
+        bind_translation(widget, row["en"], field)
+        return row[_language]
+    return tr(text)
+
+
 def translate_widgets(root) -> None:
     """Retranslate existing controls when the language setting changes."""
     from PyQt6.QtCore import QSignalBlocker
@@ -55,33 +87,34 @@ def translate_widgets(root) -> None:
                                QComboBox, QTabWidget, QTableWidget, QListWidget)
     for widget in [root, *root.findChildren(QWidget)]:
         blocker = QSignalBlocker(widget)
-        widget.setToolTip(tr(widget.toolTip()))
-        widget.setAccessibleName(tr(widget.accessibleName()))
-        widget.setAccessibleDescription(tr(widget.accessibleDescription()))
-        if isinstance(widget, (QLabel, QAbstractButton)):
-            widget.setText(tr(widget.text()))
+        widget.setToolTip(_translated(widget, "toolTip", widget.toolTip()))
+        widget.setAccessibleName(_translated(widget, "accessibleName", widget.accessibleName()))
+        widget.setAccessibleDescription(_translated(widget, "accessibleDescription", widget.accessibleDescription()))
+        # Calling QLabel.setText('') also clears a pixmap-only logo or portrait.
+        if isinstance(widget, QAbstractButton) or (isinstance(widget, QLabel) and widget.text()):
+            widget.setText(_translated(widget, "text", widget.text()))
         if isinstance(widget, QGroupBox):
-            widget.setTitle(tr(widget.title()))
+            widget.setTitle(_translated(widget, "title", widget.title()))
         if isinstance(widget, QLineEdit):
-            widget.setPlaceholderText(tr(widget.placeholderText()))
+            widget.setPlaceholderText(_translated(widget, "placeholderText", widget.placeholderText()))
         if isinstance(widget, QComboBox):
             for i in range(widget.count()):
-                widget.setItemText(i, tr(widget.itemText(i)))
+                widget.setItemText(i, _translated(widget, ("itemText", i), widget.itemText(i)))
         if isinstance(widget, QTabWidget):
             for i in range(widget.count()):
-                widget.setTabText(i, tr(widget.tabText(i)))
+                widget.setTabText(i, _translated(widget, ("tabText", i), widget.tabText(i)))
         if isinstance(widget, QListWidget):
             for i in range(widget.count()):
                 item = widget.item(i)
-                item.setText(tr(item.text()))
-                item.setToolTip(tr(item.toolTip()))
+                item.setText(_translated(item, "text", item.text()))
+                item.setToolTip(_translated(item, "toolTip", item.toolTip()))
         if isinstance(widget, QTableWidget):
             items = [widget.horizontalHeaderItem(i) for i in range(widget.columnCount())]
             items += [widget.item(r, c) for r in range(widget.rowCount()) for c in range(widget.columnCount())]
             for item in items:
                 if item:
-                    item.setText(tr(item.text()))
-                    item.setToolTip(tr(item.toolTip()))
+                    item.setText(_translated(item, "text", item.text()))
+                    item.setToolTip(_translated(item, "toolTip", item.toolTip()))
         del blocker
     # Refresh derived presentation text after ordinary widget translation completes.
     for widget in [root, *root.findChildren(QWidget)]:

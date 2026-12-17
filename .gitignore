@@ -1,22 +1,42 @@
-.venv/
+# Python environments and local tooling
+.venv*/
+.qa/
+.build-tools/
 __pycache__/
 *.py[cod]
 .pytest_cache/
-data/*.sqlite3
-data/*.sqlite3-*
-cache/json/**/*.json
-cache/files/**/*
-logs/*.log
+.ruff_cache/
+.coverage*
+.idea/
+.vscode/
 .DS_Store
-data/favorites.json
+.env
+.env.*
+*.pem
+*.key
+*.pfx
+*.p12
 
-# Local build tools, payloads and release binaries are published as Release assets.
-.build-tools/
-build/
-dist/
-release/
-output/installer-validation/
-tools/vendor/
-tools/installer/assets/*.bmp
-tools/installer/assets/*.ico
-tools/installer/installer/product.inc
+# Runtime state. cache/ also contains application modules.
+/cache/*
+!/cache/*.py
+/data/
+/logs/
+/exports/
+/output/
+/config/player_names_override.json
+*.log*
+*.sqlite*
+*.db
+*.db-*
+*.patch
+*.bak
+
+# Packaging
+/build/
+/dist/
+/release/
+/tools/vendor/
+/tools/installer/assets/*.bmp
+/tools/installer/assets/*.ico
+/tools/installer/installer/product.inc

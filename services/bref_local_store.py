@@ -55,6 +55,17 @@ class BRefImportResult:
         }
 
 
+def _bounded_bytes(source, remaining: int) -> bytes:
+    """Bound actual bytes read even if an archive member's declared size is stale."""
+    limit = min(MAX_MEMBER_BYTES, remaining)
+    data = bytearray()
+    while chunk := source.read(min(64 * 1024, limit - len(data) + 1)):
+        if len(data) + len(chunk) > limit:
+            raise ValueError("B-Ref uncompressed data exceeds size limit.")
+        data.extend(chunk)
+    return bytes(data)
+
+
 class BRefLocalStore:
     """Local store for user-downloaded official Baseball-Reference WAR files.
 
@@ -135,6 +146,7 @@ class BRefLocalStore:
                                or info.file_size / max(info.compress_size, 1) > MAX_COMPRESSION_RATIO
                                for info in members)):
                     raise ValueError("B-Ref archive exceeds safe file count, size or compression ratio.")
+                remaining = MAX_ARCHIVE_BYTES
                 for info in members:
                     if info.is_dir() or info.file_size <= 0:
                         continue
@@ -144,13 +156,15 @@ class BRefLocalStore:
                         or lower.endswith((".txt", ".csv", ".tsv"))
                     ):
                         continue
-                    # WAR daily files are small enough that this protects against
-                    # accidental giant ZIP members while remaining generous.
-                    candidates.append((info.filename, archive.read(info)))
+                    with archive.open(info) as stream:
+                        raw = _bounded_bytes(stream, remaining)
+                    remaining -= len(raw)
+                    candidates.append((info.filename, raw))
         else:
             if path.stat().st_size > MAX_MEMBER_BYTES:
                 raise ValueError("B-Ref file exceeds size limit.")
-            candidates.append((path.name, path.read_bytes()))
+            with path.open("rb") as stream:
+                candidates.append((path.name, _bounded_bytes(stream, MAX_MEMBER_BYTES)))
 
         if not candidates:
             raise ValueError("No readable WAR table was found in the selected file.")

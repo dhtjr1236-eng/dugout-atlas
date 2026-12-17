@@ -19,7 +19,7 @@
 Git 사용자는 로컬 작업을 보관한 뒤 `git pull --ff-only origin main`으로 업데이트합니다.
 기존 v1.6 미리보기용 패치 ZIP은 v1.61에 재적용하지 않습니다.
 
-[상세 사용 가이드](SEASON_RACE_V161_GUIDE_KO.md) · [전체 변경 기록](../CHANGELOG.md)
+[상세 사용 가이드](SEASON_RACE_V161_GUIDE_KO.md) · [전체 변경 기록](../../CHANGELOG.md)
 
 ## 검증
 

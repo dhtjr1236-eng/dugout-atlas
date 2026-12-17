@@ -5,6 +5,7 @@ from config.preferences import read_preferences
 
 import asyncio
 import logging
+from dataclasses import replace
 from datetime import date
 from typing import Any, Callable
 
@@ -12,6 +13,8 @@ from PyQt6.QtCore import QObject, QTimer
 
 from database.sqlite_manager import SQLiteManager
 from models.game import GameDetail, GameSummary
+from services import provider_cache
+from services.bat_tracking_service import BatTrackingService
 from services.league_service import LeagueService
 from services.mlb_api import MLBApiService
 from services.player_service import PlayerService
@@ -30,10 +33,12 @@ class AppController(QObject):
         self.db = db
         self.mlb = MLBApiService()
         self.players = PlayerService(db, self.mlb)
+        self.bat_tracking = BatTrackingService()
         self.league = LeagueService(self.mlb)
         self.season = date.today().year
         self.selected_game_pk: int | None = None
         self.selected_player_id: int | None = None
+        self._closing = False
         self._threads: set[TaskThread] = set()
         self._portrait_threads: set[TaskThread] = set()
         self._portrait_source = read_preferences()['portrait_source']
@@ -41,6 +46,7 @@ class AppController(QObject):
         self._home_request = 0
         self._active_reads: dict[str, tuple[object, object]] = {}
         self._queued_reads: dict[str, tuple] = {}
+        self._role_choice = None
         self._player_busy = False
         self._trend_busy = False
         self._pending_trend_period: tuple[str, int | None] | None = None
@@ -58,8 +64,7 @@ class AppController(QObject):
 
         self.window.home_view.refresh_requested.connect(self.load_home)
         self.window.home_view.player_selected.connect(self.load_player)
-        self.window.tabs.currentChanged.connect(
-            lambda _index: self.load_home() if self.window.tabs.currentWidget() is self.window.home_view else None)
+        self.window.tabs.currentChanged.connect(self._tab_changed)
         self.window.game_selected.connect(self.select_game)
         self.window.date_changed.connect(self.load_schedule)
         self.window.search_requested.connect(self.search_players)
@@ -70,10 +75,13 @@ class AppController(QObject):
         self.window.refresh_requested.connect(self._refresh_requested)
         from ui.settings_dialog import open_settings
         self.window.settings_requested.connect(lambda: open_settings(self.window, self))
+        self.window.player_view.role_requested.connect(self._select_player_role)
         self.window.player_view.pitch_analysis_requested.connect(self.load_pitch_analysis)
         self.window.player_view.pitch_analysis.change.requested.connect(self.load_pitch_change)
         self.window.player_view.trend_period_changed.connect(self.load_player_trend)
-        self.window.player_view.trend_season_changed.connect(lambda _season: self.load_player_trend(self.window.player_view.current_trend_period))
+        self.window.player_view.trend_season_changed.connect(
+            self._on_player_chart_season_changed
+        )
         self.window.player_view.pitcher_statcast_period_changed.connect(
             self.load_pitcher_statcast_period
         )
@@ -99,6 +107,15 @@ class AppController(QObject):
         for slot, (_, epoch, player_id, _) in list(requests.items()):
             if epoch == view.slot_epoch(slot):
                 self.load_compare_player(slot, player_id)
+
+    def _tab_changed(self, _index: int) -> None:
+        if self._closing:
+            return
+        current = self.window.tabs.currentWidget()
+        if current is self.window.home_view:
+            self.load_home()
+        elif current is self.window.league_view and current.displayed_season != self.season:
+            self.load_league()
 
     def start(self) -> None:
         self.load_home()
@@ -141,6 +158,20 @@ class AppController(QObject):
         self.refresh_timer.start(preferences["refresh_seconds"] * 1000)
         self.player_refresh_timer.start(preferences["player_refresh_seconds"] * 1000)
 
+    def shutdown(self) -> None:
+        if self._closing:
+            return
+        self._closing = True
+        self.refresh_timer.stop()
+        self.player_refresh_timer.stop()
+        self._active_reads.clear()
+        self._queued_reads.clear()
+        self._compare_requests.clear()
+        self._pending_trend_period = self._pending_pitcher_statcast_period = None
+        self._player_busy = False
+        for thread in tuple(self._threads):
+            thread.cancel()
+
     def _run(
         self,
         task: Callable[[], Any],
@@ -149,24 +180,37 @@ class AppController(QObject):
         on_error: Callable[[str], None] | None = None,
         portrait_request: bool = False,
     ) -> None:
+        if self._closing:
+            return
         thread = TaskThread(task, self)
         if portrait_request:
             self._portrait_threads.add(thread)
         self._threads.add(thread)
 
+        def set_request_count() -> None:
+            update = getattr(self.window, "set_request_count", None)
+            if update is not None and not portrait_request:
+                update(len(self._threads) - len(self._portrait_threads))
+
+        set_request_count()
+
         def cleanup() -> None:
             self._threads.discard(thread)
             self._portrait_threads.discard(thread)
+            set_request_count()
             thread.deleteLater()
 
-        thread.succeeded.connect(on_success)
-        thread.succeeded.connect(lambda _value: cleanup())
-        thread.failed.connect(on_error or self._default_error)
-        thread.failed.connect(lambda _message: cleanup())
+        # Results are emitted inside run(), before Qt has finished the thread.
+        # Check shutdown on the GUI thread too: a result may already be queued.
+        thread.succeeded.connect(lambda value: None if self._closing else on_success(value))
+        thread.failed.connect(lambda message: None if self._closing else (on_error or self._default_error)(message))
+        thread.finished.connect(cleanup)
         thread.start()
 
     def _run_latest(self, channel, key, task, success, failure) -> None:
         """Bound each channel to one live worker and one replaceable latest intent."""
+        if getattr(self, "_closing", False):
+            return
         if channel in self._active_reads:
             if self._active_reads[channel][0] == key:
                 self._queued_reads.pop(channel, None)
@@ -177,7 +221,7 @@ class AppController(QObject):
         self._active_reads[channel] = (key, ticket)
 
         def finish(callback, value):
-            if self._active_reads.get(channel) != (key, ticket):
+            if getattr(self, "_closing", False) or self._active_reads.get(channel) != (key, ticket):
                 return
             del self._active_reads[channel]
             queued = self._queued_reads.pop(channel, None)
@@ -302,7 +346,7 @@ class AppController(QObject):
         owner = (object(), epoch, player_id, season)
         self._compare_requests[slot] = owner
         versions = snapshot()
-        view.set_loading(slot, player_id)
+        view.set_loading(slot, player_id, season)
         self.window.set_busy(tr(f"Loading comparison player {player_id}…"))
 
         def current():
@@ -374,7 +418,12 @@ class AppController(QObject):
             if generation != self._player_generation:
                 return
             self._player_busy = False
+            if getattr(bundle, "alternate_role", None) is not None:
+                bundle = self._preferred_role(bundle)
             self.window.show_player(bundle)
+            bat_tracking = getattr(self, '_load_bat_tracking', None)
+            if bat_tracking is not None:
+                bat_tracking(bundle.profile, season, generation)
             self.load_player_portrait(player_id)
             self.window.set_busy(tr(f"Player data loaded: {bundle.profile.full_name}"))
             if bundle.profile.is_pitcher:
@@ -397,6 +446,62 @@ class AppController(QObject):
                 LOGGER.warning("Background player refresh failed: %s", message)
 
         self._run(task, success, on_error=failure)
+
+    def _preferred_role(self, bundle):
+        alternate = bundle.alternate_role
+        if (alternate is not None and bundle.profile.is_two_way
+                and alternate.profile.id == bundle.profile.id and alternate.season == bundle.season
+                and self._role_choice == (bundle.profile.id, bundle.season, alternate.profile.is_pitcher)):
+            # Keep a one-way link only, never mutate the provider's cached snapshot.
+            return replace(alternate, alternate_role=replace(bundle, alternate_role=None))
+        return bundle
+
+    def _select_player_role(self, pitching: bool) -> None:
+        view = self.window.player_view
+        bundle = view.current_bundle
+        if (self._closing or bundle is None or bundle.profile.id != self.selected_player_id
+                or not bundle.profile.is_two_way or bundle.profile.is_pitcher == pitching
+                or bundle.alternate_role is None):
+            return
+        self._role_choice = (bundle.profile.id, bundle.season, pitching)
+        selected = self._preferred_role(bundle)
+        if selected is bundle:
+            return
+        self._player_generation = getattr(self, "_player_generation", 0) + 1
+        self._player_busy = False
+        self._pending_trend_period = self._pending_pitcher_statcast_period = None
+        self.window.show_player(selected)
+        season = selected.season or getattr(self, "selected_player_season", None) or self.season
+        if pitching:
+            view.pitch_analysis.change.reset(season)
+        self._load_bat_tracking(selected.profile, season, self._player_generation)
+
+    def _load_bat_tracking(self, profile, season: int, generation: int) -> None:
+        """Fetch after the player bundle is shown, never delaying the main profile."""
+        if profile.is_pitcher and profile.position.upper() != "TWP":
+            return
+        view = self.window.player_view
+        player_id = profile.id
+        if not hasattr(view, "set_bat_tracking"):
+            return
+        view.set_bat_tracking_loading(player_id, season)
+        epoch = provider_cache.stamp("Savant")
+
+        delivered = False
+
+        def result(data, *, failed=False):
+            nonlocal delivered
+            if delivered or generation != self._player_generation or self.selected_player_id != player_id:
+                return
+            delivered = True
+            if provider_cache.stamp("Savant") != epoch:
+                view.set_bat_tracking(player_id, season, {}, failed=True)
+            else:
+                view.set_bat_tracking(player_id, season, data, failed=failed)
+
+        self._run_latest("bat-tracking", (player_id, season, generation, epoch),
+                         lambda: self.bat_tracking.fetch_player(season, player_id),
+                         result, lambda _error: result({}, failed=True))
 
     def refresh_selected_player(self) -> None:
         """Refresh selected-player data so current-season FanGraphs values advance."""
@@ -485,6 +590,50 @@ class AppController(QObject):
             run_pending()
 
         self._run(task, success, on_error=failure)
+
+    def _on_player_chart_season_changed(self, season: int) -> None:
+        self.load_player_trend(self.window.player_view.current_trend_period)
+        self.load_player_chart_statcast(season)
+
+    def load_player_chart_statcast(self, season: int) -> None:
+        view = self.window.player_view
+        bundle = view.current_bundle
+        if (
+            bundle is None
+            or bundle.profile.is_pitcher
+            or self.selected_player_id != bundle.profile.id
+            or view.current_chart_statcast_season == season
+        ):
+            return
+
+        player_id = bundle.profile.id
+        generation = getattr(self, "_player_generation", 0)
+        epoch = provider_cache.stamp("Savant")
+
+        def success(data: dict[str, Any]) -> None:
+            if (
+                self.selected_player_id == player_id
+                and generation == getattr(self, "_player_generation", 0)
+                and view.current_trend_season == season
+                and provider_cache.stamp("Savant") == epoch
+            ):
+                view.set_chart_statcast(season, data)
+
+        def failure(message: str) -> None:
+            if (
+                self.selected_player_id == player_id
+                and generation == getattr(self, "_player_generation", 0)
+                and view.current_trend_season == season
+            ):
+                self._default_error(message)
+
+        self._run_latest(
+            "player-chart-statcast",
+            (player_id, season, generation, epoch),
+            lambda: self.players.statcast.get_batter_metrics(player_id, season),
+            success,
+            failure,
+        )
 
     def _load_selected_monthly_trend(self, season: int) -> None:
         self.load_player_trend("monthly")
@@ -616,6 +765,8 @@ class AppController(QObject):
 
     def load_league(self) -> None:
         season = self.season
+        view = self.window.league_view
+        view.begin_refresh()
         self.window.set_busy(tr(f"Loading {season} standings…"))
 
         async def task() -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
@@ -625,20 +776,45 @@ class AppController(QObject):
             return standings, league_stats
 
         def success(payload: tuple[list[dict[str, Any]], list[dict[str, Any]]]) -> None:
+            if season != self.season:
+                view.cancel_refresh()
+                return
             standings, league_stats = payload
-            self.window.league_view.set_standings(standings)
-            self.window.league_view.set_league_stats(league_stats)
+            view.set_standings(standings, season)
+            view.set_league_stats(league_stats)
             self.window.set_busy(tr(f"{season} standings updated"))
 
-        self._run(task, success)
+        def failure(message: str) -> None:
+            if season != self.season:
+                view.cancel_refresh()
+                return
+            view.refresh_failed()
+            self._default_error(message)
+
+        self._run_latest("standings", season, task, success, failure)
 
     def load_team_stats(self, team_id: int) -> None:
-        season = self.season
+        view = self.window.league_view
+        # The active schedule may have changed since the last standings load.
+        # Always fetch details for the season on screen, not an unrelated tab.
+        season = view.displayed_season or self.season
 
         async def task() -> dict[str, Any]:
             return await self.league.team_stats(team_id, season)
 
-        self._run(task, self.window.league_view.set_team_stats)
+        def current() -> bool:
+            return view.detail_team_id == team_id and (view.displayed_season or self.season) == season
+
+        def success(data):
+            if current():
+                view.set_team_stats(data)
+
+        def failure(message: str):
+            if current():
+                view.set_team_stats({}, failed=True)
+                self._default_error(message)
+
+        self._run_latest("team-stats", (team_id, season), task, success, failure)
 
     def _default_error(self, trace: str) -> None:
         LOGGER.error("Worker failed:\n%s", trace)

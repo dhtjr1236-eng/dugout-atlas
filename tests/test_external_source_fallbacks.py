@@ -242,13 +242,11 @@ def test_fangraphs_history_uses_correct_start_end_params(tmp_path: Path, monkeyp
     service = FanGraphsService(_db(tmp_path))
     captured = {}
 
-    def fake_get(_url, params=None):
-        captured.update(params or {})
-        return '{"data": []}'
+    def fake_get(_url, params):
+        captured.update(params)
+        return {"data": []}
 
-    import services.fangraphs_service as fg_module
-
-    monkeypatch.setattr(fg_module, "sync_get_text", fake_get)
+    monkeypatch.setattr(service, "_request_json", fake_get)
     service._fetch_api(2021, 2026, False)
     assert captured["season"] == 2026
     assert captured["season1"] == 2021

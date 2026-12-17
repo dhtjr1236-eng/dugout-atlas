@@ -1,19 +1,13 @@
 from PyQt6.QtCore import Qt
-from PyQt6.QtGui import (
-    QColor,
-    QFont,
-    QPainter,
-    QPaintEvent,
-    QLinearGradient,
-)
+from PyQt6.QtGui import QColor, QFont, QPainter, QPaintEvent
 from PyQt6.QtWidgets import QGraphicsDropShadowEffect, QHBoxLayout, QLabel, QVBoxLayout
 
-from config.theme_tokens import active_theme, tokens_for, glow_enabled, hud_enabled
+from config.theme_tokens import active_theme, tokens_for, glow_enabled
 from .hud_panel import HudPanel
 
 
 class StatCard(HudPanel):
-    """영상 Frame 5 스타일의 세이버메트릭스 KPI 카드"""
+    """A compact statistic with a title, value, unit and optional supporting text."""
 
     def __init__(
         self,
@@ -31,11 +25,12 @@ class StatCard(HudPanel):
         self.watermark_text = watermark_text
 
         self.setObjectName("StatCard")
-        self.setMinimumSize(220, 110)
+        self.setMinimumWidth(130)
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(18, 14, 18, 14)
-        layout.setSpacing(4)
+        layout.setContentsMargins(12, 8, 12, 8)
+        layout.setSpacing(2)
+        layout.setAlignment(Qt.AlignmentFlag.AlignTop)
 
         self.title_label = QLabel(title)
         self.title_label.setObjectName("statCardTitle")
@@ -90,6 +85,8 @@ class StatCard(HudPanel):
     def paintEvent(self, a0: QPaintEvent):
         super().paintEvent(a0)
 
+        if not self.watermark_text and not self.indicator_color:
+            return
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
 
@@ -117,27 +114,5 @@ class StatCard(HudPanel):
                 self.watermark_text,
             )
 
-        # 3. 하단 인디케이터 (그라데이션)
-        indicator = (
-            self.indicator_color
-            or QColor(tokens["--color-primary"])
-        )
-
-        width = self.width() - 36 if hud_enabled() else 38
-        grad = QLinearGradient(18, 0, 18 + width, 0)
-        grad.setColorAt(0.0, indicator)
-        fade = QColor(indicator)
-        fade.setAlpha(15)
-        grad.setColorAt(1.0, fade if hud_enabled() else indicator.lighter(160))
-
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(grad)
-
-        painter.drawRoundedRect(
-            18 if hud_enabled() else 14,
-            self.height() - 13 if hud_enabled() else self.height() - 4,
-            width,
-            2 if hud_enabled() else 3,
-            1.5,
-            1.5,
-        )
+        if self.indicator_color:
+            painter.fillRect(0, 0, 2, self.height(), self.indicator_color)

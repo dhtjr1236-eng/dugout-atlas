@@ -73,11 +73,22 @@ def test_portrait_download_runs_with_installed_player_season_extension(tmp_path,
     monkeypatch.setattr(player_enhancements, '_available_player_seasons', seasons)
     monkeypatch.setattr(controller.players, 'get_bundle', bundle)
     monkeypatch.setattr(headshots, 'load_profile_portrait', portrait)
-    monkeypatch.setattr(controller, '_run', lambda task, success, **kw: success(asyncio.run(task())))
+    # Keep this integration test offline and model TaskThread's sync/async contract.
+    tracking_requests = []
+    def bat_tracking(season, player_id):
+        tracking_requests.append((season, player_id))
+        return {}
+    def run_inline(task, success, **_):
+        import inspect
+        value = task()
+        success(asyncio.run(value) if inspect.isawaitable(value) else value)
+    monkeypatch.setattr(controller.bat_tracking, 'fetch_player', bat_tracking)
+    monkeypatch.setattr(controller, '_run', run_inline)
     try:
         for player in (677594, 808982):
             controller.load_player(player, 2026)
             assert downloads[-1:] == [player]
+            assert tracking_requests[-1:] == [(2026, player)]
             assert not window.player_view.portrait.photo.isNull()
     finally:
         window.close()

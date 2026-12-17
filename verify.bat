@@ -7,7 +7,8 @@ if not exist .venv\Scripts\python.exe (
     exit /b 1
 )
 call .venv\Scripts\activate.bat
-python -m compileall -q .
+if errorlevel 1 goto :error
+python -m compileall -q main.py diagnose_sources.py cache\__init__.py cache\file_cache.py cache\json_cache.py charts config controllers database models services ui workers tests tools\installer
 if errorlevel 1 goto :error
 python -m pytest -q
 if errorlevel 1 goto :error

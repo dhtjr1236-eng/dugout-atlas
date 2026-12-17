@@ -6,21 +6,27 @@ on:
   pull_request:
     branches: [main]
 
+permissions:
+  contents: read
+
 jobs:
   test:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version: "3.13"
           cache: pip
       - name: Install Qt runtime
         run: sudo apt-get update && sudo apt-get install -y libegl1
       - name: Install dependencies
         run: |
-          python -m pip install --upgrade pip
-          python -m pip install -r requirements.txt -c constraints-release.txt
+          python -m pip install --upgrade pip -c constraints-release.txt
+          python -m pip install -r requirements-test.txt -c constraints-release.txt
+          python -m pip check
       - name: Install security checks
         run: python -m pip install ruff pip-audit bandit
       - name: Lint critical errors

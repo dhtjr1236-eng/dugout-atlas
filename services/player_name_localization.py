@@ -12,14 +12,14 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote, urlsplit
 
-import requests
+from services.base_http import HttpError, sync_get_page
 
 from config.preferences import read_preferences
-from config.settings import DATA_DIR, SETTINGS
+from config.settings import DATA_DIR, RUNTIME_ROOT, SETTINGS
 from services.team_localization import apply_team_ref, localized_team_name
 
 LOGGER = logging.getLogger(__name__)
-from config.paths import resource_path, data_path
+from config.paths import resource_path, player_override_path
 SEED_PATH = resource_path("config", "player_names_seed.json")
 VERIFIED_PATH = resource_path("config", "player_names_verified.json")
 CACHE_PATH = DATA_DIR / "player_name_locales.json"
@@ -128,11 +128,9 @@ class PlayerNameLocalizer:
         self._cache_version = self._saved_version = 0
         self._pairs_by_language = {}
         self._override_path = (Path(override_path) if override_path is not None else
-                               data_path("config", "player_names_override.json", create_parent=False))
+                               player_override_path(RUNTIME_ROOT))
         self._override_signature = object()
         self._refresh_override()
-        self.session = requests.Session()
-        self.session.headers.update({"User-Agent": SETTINGS.user_agent})
 
     def _refresh_override(self) -> None:
         # Publish a complete seed/override index. Workers never edit published rows.
@@ -307,11 +305,13 @@ class PlayerNameLocalizer:
     def _fetch_locale_name(self, player_id: int, english_name: str, language: str) -> tuple[str | None, str]:
         url = MLB_PLAYER_PAGE.format(locale=language, slug=quote(_slug(english_name)), player_id=player_id)
         try:
-            response=self.session.get(url,timeout=min(15,SETTINGS.request_timeout_seconds),allow_redirects=True)
-            response.raise_for_status()
-            name=extract_mlb_locale_player_name(response.text,language)
-        except requests.RequestException:
-            return None,url
+            page, final_url = sync_get_page(url, timeout=min(15, SETTINGS.request_timeout_seconds))
+            if not is_mlb_locale_profile(final_url, player_id, language):
+                return None, url
+            name = extract_mlb_locale_player_name(page, language)
+            url = final_url
+        except HttpError:
+            return None, url
         name=self._sanitize_cached_display_name(name)
         if not name or _norm(name)==_norm(english_name) or language == "ko" and not _contains_hangul(name):
             return None,url
@@ -328,7 +328,9 @@ class PlayerNameLocalizer:
         for language in wanted:
             if language not in {"ko","ja"} or language in (seed.get("locked_locales") or []):
                 continue
-            if curated.get(language) or seed.get(language) or current.get(language):
+            provisional = (language == "ko"
+                           and current.get("ko_source") == "derived-from-mlb-japan-katakana")
+            if curated.get(language) or seed.get(language) or (current.get(language) and not provisional):
                 continue
             name,url=self._fetch_locale_name(player_id,english_name,language)
             if name:
@@ -341,11 +343,14 @@ class PlayerNameLocalizer:
                     # Concurrent lookups for one ID may fill different languages.
                     # An official value can replace a provisional transliteration.
                     value = current.get(lang)
-                    if not value or original.get(lang) == value:
-                        continue
                     source_key = f"{lang}_source"
+                    if not value or (original.get(lang) == value
+                                     and original.get(source_key) == current.get(source_key)):
+                        continue
                     if not latest.get(lang) or (latest.get(source_key) == "derived-from-mlb-japan-katakana"
                                                and current.get(source_key) != latest.get(source_key)):
+                        if lang == "ko" and latest.get(lang) and latest[lang] != value:
+                            merged["ko_legacy_alias"] = latest[lang]
                         merged[lang], merged[source_key] = value, current.get(source_key)
                 if merged != latest or not latest.get("en"):
                     merged["en"] = english_name

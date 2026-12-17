@@ -1,22 +1,76 @@
 from __future__ import annotations
 
-from config.i18n import tr, tr_list
-
 from typing import Any
 
-from PyQt6.QtCore import pyqtSignal
+from PyQt6.QtCore import Qt, pyqtSignal
+from PyQt6.QtGui import QKeySequence, QShortcut
 from PyQt6.QtWidgets import (
-    QComboBox,
-    QGroupBox,
-    QHBoxLayout,
-    QLabel,
-    QPushButton,
-    QTableWidget,
-    QTableWidgetItem,
-    QTabWidget,
-    QVBoxLayout,
-    QWidget,
+    QFrame, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QPushButton,
+    QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget,
 )
+
+from config import i18n
+from config.i18n import tr, tr_list
+from services.stat_rules import finite
+from services.team_localization import localized_team_name
+from ui.components.comparison_visuals import ComparisonBarDelegate, RANGE_ROLE, VALUE_ROLE
+
+
+# Preserve provider order until the reader chooses a column. The two GB fields
+# are intentionally separate: the division deficit is not the wild-card deficit.
+_STANDINGS = {
+    "team": "Team", "wins": "W", "losses": "L", "pct": "Pct", "games_back": "GB",
+    "division": "Division", "division_rank": "Div Rank", "wild_card_rank": "WC Rank",
+    "league_rank": "League Rank",
+}
+_WILD_CARD = {
+    "team": "Team", "wins": "W", "losses": "L", "pct": "Pct", "wild_card_games_back": "GB",
+    "league": "League", "wild_card_rank": "WC Rank",
+}
+_TEAM_STATS = {k: k for k in ("R", "HR", "AVG", "OBP", "SLG", "OPS", "ERA", "WHIP", "SO")}
+_NAME_FIELDS = {"team", "division", "league"}
+_TEAM_ID = Qt.ItemDataRole.UserRole
+_TEAM_NAMES = int(_TEAM_ID) + 1
+_DETAIL = {
+    "hitting": ("Batting", (("G", "gamesPlayed"), ("PA", "plateAppearances"), ("R", "runs"),
+                            ("HR", "homeRuns"), ("AVG", "avg"), ("OBP", "obp"), ("SLG", "slg"),
+                            ("OPS", "ops"), ("SO", "strikeOuts"))),
+    "pitching": ("Pitching", (("G", "gamesPlayed"), ("IP", "inningsPitched"), ("R", "runs"),
+                              ("HR", "homeRuns"), ("ERA", "era"), ("WHIP", "whip"),
+                              ("SO", "strikeOuts"), ("BB", "baseOnBalls"))),
+}
+
+
+def _team_id(value):
+    try:
+        return int(value or 0)
+    except (TypeError, ValueError, OverflowError):
+        return 0
+
+
+def _stat(value):
+    # Keep MLB's supplied spelling, including .500 and the leader marker "-".
+    if value == "-":
+        return "-"
+    return str(value).strip() if finite(value) is not None else "—"
+
+
+class _Cell(QTableWidgetItem):
+    """Sort by number rather than formatted text, keeping missing values last."""
+
+    def __init__(self, text, numeric):
+        super().__init__(text)
+        self.key = finite(text) if numeric else text.casefold()
+        if numeric:
+            self.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+
+    def __lt__(self, other):
+        if self.key is None or other.key is None:
+            if self.key is None and other.key is None:
+                return self.text() < other.text()
+            descending = self.tableWidget().horizontalHeader().sortIndicatorOrder() == Qt.SortOrder.DescendingOrder
+            return (self.key is None) if descending else (other.key is None)
+        return self.key < other.key
 
 
 class LeagueView(QWidget):
@@ -25,96 +79,239 @@ class LeagueView(QWidget):
 
     def __init__(self) -> None:
         super().__init__()
+        self.displayed_season = None
+        self._standings = []
+        self._stats = []
+        self._loading = False
+        self._failed = False
+        self.detail_team_id = None
+        self._detail = None
+        self._detail_failed = False
         root = QVBoxLayout(self)
+        root.setContentsMargins(14, 12, 14, 12)
+        root.setSpacing(9)
         controls = QHBoxLayout()
+        self.title = QLabel(tr("Standings"))
+        self.title.setObjectName("title")
+        controls.addWidget(self.title)
+        controls.addStretch()
+        self.team_search = QLineEdit()
+        self.team_search.setClearButtonEnabled(True)
+        self.team_search.setPlaceholderText(tr("Search teams"))
+        self.team_search.setAccessibleName(self.team_search.placeholderText())
+        self.team_search.setMaximumWidth(290)
+        controls.addWidget(self.team_search, 1)
         self.refresh_button = QPushButton(tr("Refresh Standings"))
         self.refresh_button.clicked.connect(self.refresh_requested)
         controls.addWidget(self.refresh_button)
-        controls.addStretch()
         root.addLayout(controls)
 
+        self.meta = QLabel()
+        self.meta.setObjectName("scoreKey")
+        self.meta.setWordWrap(True)
+        root.addWidget(self.meta)
         self.tabs = QTabWidget()
-        self.standings_table = self._table(
-            ["Team", "W", "L", "Pct", "GB", "Division", "Div Rank", "WC Rank"]
-        )
-        self.wildcard_table = self._table(
-            ["Team", "W", "L", "Pct", "GB", "League", "WC Rank"]
-        )
-        self.standings_table.cellDoubleClicked.connect(self._standing_double_click)
-        self.tabs.addTab(self.standings_table, tr("Standings"))
-        self.league_stats_table = self._table(
-            ["Team", "R", "HR", "AVG", "OBP", "SLG", "OPS", "ERA", "WHIP", "SO"]
-        )
-        self.tabs.addTab(self.wildcard_table, tr("Wild Card"))
-        self.tabs.addTab(self.league_stats_table, tr("League Stats"))
+        self.standings_table = self._table(_STANDINGS, "Standings")
+        self.wildcard_table = self._table(_WILD_CARD, "Wild Card")
+        self.league_stats_table = self._table({"team": "Team", **_TEAM_STATS}, "League Stats")
         root.addWidget(self.tabs, 1)
+        self.team_search.textChanged.connect(self._filter)
+        self.tabs.currentChanged.connect(self._filter)
 
-        team_box = QGroupBox(tr("Team Stats"))
-        team_layout = QVBoxLayout(team_box)
-        self.team_stats_label = QLabel(tr("Double-click a team in the standings."))
+        detail = QFrame()
+        detail.setObjectName("panel")
+        panel = QVBoxLayout(detail)
+        panel.setContentsMargins(14, 10, 14, 10)
+        panel.setSpacing(5)
+        self.team_title = QLabel()
+        self.team_title.setObjectName("homeSection")
+        self.team_title.setTextFormat(Qt.TextFormat.PlainText)
+        self.team_title.setWordWrap(True)
+        self.team_stats_label = QLabel()
         self.team_stats_label.setWordWrap(True)
-        team_layout.addWidget(self.team_stats_label)
-        root.addWidget(team_box)
-        self._standings: list[dict[str, Any]] = []
+        self.team_stats_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.team_stats_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        panel.addWidget(self.team_title)
+        panel.addWidget(self.team_stats_label)
+        root.addWidget(detail)
+        self._filter()
+        self._render_team()
 
-    @staticmethod
-    def _table(headers: list[str]) -> QTableWidget:
-        table = QTableWidget(0, len(headers))
-        table.setHorizontalHeaderLabels(tr_list(headers))
+    def _table(self, fields, title):
+        table = QTableWidget(0, len(fields))
+        table.fields = fields
+        table.setAccessibleName(tr(title))
+        table.setHorizontalHeaderLabels(tr_list(fields.values()))
         table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         table.setAlternatingRowColors(True)
+        table.setShowGrid(False)
+        table.verticalHeader().hide()
+        table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        table.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
+        table.setHorizontalScrollMode(QTableWidget.ScrollMode.ScrollPerPixel)
+        header = table.horizontalHeader()
+        header.setSortIndicator(-1, Qt.SortOrder.AscendingOrder)
+        header.setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        header.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
+        header.setMinimumSectionSize(54)
+        for column, key in enumerate(fields):
+            if key == "pct":
+                table.setItemDelegateForColumn(column, ComparisonBarDelegate(table))
+            if key in {"division", "league", "wild_card_rank", "division_rank", "league_rank"}:
+                header.setSectionResizeMode(column, QHeaderView.ResizeMode.ResizeToContents)
+            item = table.horizontalHeaderItem(column)
+            item.setToolTip(tr("Sort by column heading. A dash (—) means no data."))
+        table.setSortingEnabled(True)
+        table.cellDoubleClicked.connect(lambda row, _: self._open_team(table, row))
+        for key in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            shortcut = QShortcut(QKeySequence(key), table)
+            shortcut.setContext(Qt.ShortcutContext.WidgetShortcut)
+            shortcut.activated.connect(lambda t=table: self._open_team(t, t.currentRow()))
+        self.tabs.addTab(table, tr(title))
         return table
 
-    def set_standings(self, rows: list[dict[str, Any]]) -> None:
-        self._standings = rows
-        self.standings_table.setRowCount(len(rows))
-        for r, row in enumerate(rows):
-            values = [
-                row.get("team"), row.get("wins"), row.get("losses"), row.get("pct"),
-                row.get("games_back"), row.get("division"), row.get("division_rank"), row.get("wild_card_rank")
-            ]
-            for c, value in enumerate(values):
-                self.standings_table.setItem(r, c, QTableWidgetItem(tr(str(value if value is not None and value != "" else "—"))))
-        self.standings_table.resizeColumnsToContents()
+    def _populate(self, table, rows):
+        # QTableWidget moves rows immediately on writing a sorted column. Fill
+        # first, then restore the user's sort once, keeping the ID on the name.
+        old = table.item(table.currentRow(), 0)
+        selected = old.data(_TEAM_ID) if old else None
+        table.setSortingEnabled(False)
+        table.setRowCount(len(rows))
+        table.verticalHeader().setDefaultSectionSize(max(36, table.fontMetrics().height() + 17))
+        for row, record in enumerate(rows):
+            tid = _team_id(record.get("team_id"))
+            team = str(record.get("team") or "").strip()
+            names = {lang: localized_team_name(tid, team, lang) for lang in i18n.LANGUAGES}
+            for col, key in enumerate(table.fields):
+                raw = record.get(key)
+                if key == "team":
+                    raw = names[i18n._language]
+                text = str(raw or "—") if key in _NAME_FIELDS else _stat(raw)
+                item = _Cell(text, key not in _NAME_FIELDS)
+                if key == "team":
+                    item.setData(_TEAM_ID, tid)
+                    item.setData(_TEAM_NAMES, " ".join(names.values()).casefold())
+                    item.setToolTip(team or text)
+                if key == "pct" and item.key is not None and 0 <= item.key <= 1:
+                    item.setData(VALUE_ROLE, item.key)
+                    item.setData(RANGE_ROLE, (0., 1.))
+                if key in {"team", "pct", "OPS", "ERA"}:
+                    font = item.font()
+                    font.setBold(True)
+                    item.setFont(font)
+                table.setItem(row, col, item)
+        table.setSortingEnabled(True)
+        table.setCurrentCell(-1, -1)
+        if selected:
+            for row in range(table.rowCount()):
+                if table.item(row, 0).data(_TEAM_ID) == selected:
+                    table.setCurrentCell(row, 0)
+                    break
+        self._filter()
 
-        wc = [row for row in rows if row.get("wild_card_rank")]
-        wc.sort(key=lambda row: (row.get("league", ""), self._rank(row.get("wild_card_rank"))))
-        self.wildcard_table.setRowCount(len(wc))
-        for r, row in enumerate(wc):
-            values = [
-                row.get("team"), row.get("wins"), row.get("losses"), row.get("pct"),
-                row.get("wild_card_games_back"), row.get("league"), row.get("wild_card_rank")
-            ]
-            for c, value in enumerate(values):
-                self.wildcard_table.setItem(r, c, QTableWidgetItem(tr(str(value if value is not None and value != "" else "—"))))
-        self.wildcard_table.resizeColumnsToContents()
+    def _filter(self):
+        query = self.team_search.text().casefold().strip()
+        table = self.tabs.currentWidget()
+        shown = 0
+        for row in range(table.rowCount()):
+            item = table.item(row, 0)
+            matched = query in item.data(_TEAM_NAMES)
+            table.setRowHidden(row, not matched)
+            shown += int(matched)
+        parts = ["MLB Stats API"]
+        if self.displayed_season is not None:
+            parts.append(f"{self.displayed_season} {tr('Season')}")
+        count = table.rowCount()
+        if count:
+            parts.append(f"{tr('Teams shown')}  {shown} / {count}")
+        if self._loading:
+            parts.append(tr("Loading…"))
+        elif self._failed:
+            parts.append(tr("조회 실패 · 다시 시도"))
+        elif not shown:
+            parts.append(tr("No matching teams.") if count else tr("No data"))
+        self.meta.setText("     ·     ".join(parts))
+
+    def begin_refresh(self):
+        self._loading = True
+        self._failed = False
+        self._filter()
+
+    def cancel_refresh(self):
+        """A different season was selected. Keep the last labelled table intact."""
+        self._loading = self._failed = False
+        self._filter()
+
+    def refresh_failed(self):
+        self._loading = False
+        self._failed = True
+        self._filter()
+
+    def set_standings(self, rows: list[dict[str, Any]], season=None) -> None:
+        self._loading = self._failed = False
+        self.displayed_season = season
+        self._standings = rows
+        self.detail_team_id = self._detail = None
+        self._detail_failed = False
+        self._render_team()
+        self._fill_standings()
+
+    def _fill_standings(self):
+        self._populate(self.standings_table, self._standings)
+        wc = [row for row in self._standings if row.get("wild_card_rank")]
+        wc.sort(key=lambda row: (row.get("league") or "", self._rank(row.get("wild_card_rank"))))
+        self._populate(self.wildcard_table, wc)
 
     def set_league_stats(self, rows: list[dict[str, Any]]) -> None:
-        self.league_stats_table.setRowCount(len(rows))
-        keys = ["team", "R", "HR", "AVG", "OBP", "SLG", "OPS", "ERA", "WHIP", "SO"]
-        for r, row in enumerate(rows):
-            for c, key in enumerate(keys):
-                value = row.get(key)
-                self.league_stats_table.setItem(r, c, QTableWidgetItem(tr(str(value if value is not None else "—"))))
-        self.league_stats_table.resizeColumnsToContents()
+        self._stats = rows
+        self._populate(self.league_stats_table, rows)
 
-    def set_team_stats(self, stats: dict[str, Any]) -> None:
-        lines: list[str] = []
-        for group, data in stats.items():
+    def _open_team(self, table, row):
+        if row < 0 or row >= table.rowCount() or table.isRowHidden(row):
+            return
+        team_id = table.item(row, 0).data(_TEAM_ID)
+        if team_id <= 0:
+            return
+        self.detail_team_id = team_id
+        self._detail = None
+        self._detail_failed = False
+        self._render_team()
+        self.team_selected.emit(team_id)
+
+    def _standing_double_click(self, row, _column):
+        self._open_team(self.standings_table, row)
+
+    def set_team_stats(self, stats: dict[str, Any], *, failed=False) -> None:
+        self._detail = stats
+        self._detail_failed = failed
+        self._render_team()
+
+    def _render_team(self):
+        team = next((row.get("team") for row in self._standings + self._stats
+                     if _team_id(row.get("team_id")) == self.detail_team_id), "")
+        name = localized_team_name(self.detail_team_id, team or "", i18n._language)
+        self.team_title.setText(name or tr("Team Stats"))
+        if self._detail_failed:
+            self.team_stats_label.setText(tr("조회 실패 · 다시 시도"))
+            return
+        if self._detail is None:
+            self.team_stats_label.setText(tr("Loading…") if self.detail_team_id else
+                                          tr("Double-click a team or press Enter for season stats."))
+            return
+        lines = []
+        for group, (caption, fields) in _DETAIL.items():
+            data = self._detail.get(group)
             if not isinstance(data, dict):
                 continue
-            selected = []
-            for key in ("gamesPlayed", "runs", "homeRuns", "avg", "obp", "slg", "ops", "era", "whip", "strikeOuts"):
-                if key in data:
-                    selected.append(f"{key}: {data[key]}")
-            lines.append(f"{group.title()}: " + "  |  ".join(selected))
-        self.team_stats_label.setText(tr("\n".join(lines) if lines else "No team stats returned."))
+            values = [f"{label}  {_stat(data[key])}" for label, key in fields if key in data]
+            if values:
+                lines.append(tr(caption) + "     " + "   ·   ".join(values))
+        self.team_stats_label.setText("\n".join(lines) or tr("No team stats returned."))
 
-    def _standing_double_click(self, row: int, _column: int) -> None:
-        if 0 <= row < len(self._standings):
-            team_id = int(self._standings[row].get("team_id", 0))
-            if team_id:
-                self.team_selected.emit(team_id)
+    def refresh_presentation(self):
+        self._fill_standings()
+        self._populate(self.league_stats_table, self._stats)
+        self._render_team()
 
     @staticmethod
     def _rank(value: Any) -> int:

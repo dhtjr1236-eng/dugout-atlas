@@ -9,7 +9,7 @@ from config.theme_tokens import active_theme, tokens_for
 class ProfilePortrait(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setFixedSize(144, 176)
+        self.setFixedSize(82, 100)
         self.number = '—'
         self.player_id = None
         self.photo = QPixmap()
@@ -56,13 +56,14 @@ class ProfilePortrait(QWidget):
         colors = tokens_for(active_theme())
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.scale(self.width() / 144, self.height() / 176)
         painter.setPen(QPen(QColor(colors['--color-border-strong']), 1))
         painter.setBrush(QColor(colors['--color-surface-muted']))
         painter.drawRoundedRect(QRectF(2, 2, 140, 172), 8, 8)
         if not self.photo.isNull():
             photo = self.photo.scaled(136, 168, Qt.AspectRatioMode.KeepAspectRatio,
                                       Qt.TransformationMode.SmoothTransformation)
-            painter.drawPixmap((self.width()-photo.width())//2, (self.height()-photo.height())//2, photo)
+            painter.drawPixmap((144-photo.width())//2, (176-photo.height())//2, photo)
             return
         painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(QColor(colors['--color-surface-selected']))

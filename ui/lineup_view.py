@@ -37,6 +37,12 @@ class LineupView(QWidget):
         scroll.setWidget(content)
         outer.addWidget(scroll)
 
+    def clear_game(self) -> None:
+        self.away_box.setTitle(tr("Away Lineup"))
+        self.home_box.setTitle(tr("Home Lineup"))
+        for column in (self.away_layout, self.home_layout):
+            self._fill(column, [], [])
+
     def set_game(self, detail: GameDetail) -> None:
         self.away_box.setTitle(tr(f"{detail.away.name} Lineup"))
         self.home_box.setTitle(tr(f"{detail.home.name} Lineup"))
@@ -53,6 +59,7 @@ class LineupView(QWidget):
             item = layout.takeAt(0)
             widget = item.widget()
             if widget:
+                widget.hide()
                 widget.deleteLater()
 
         batting_label = QLabel(tr("Batting Order"))

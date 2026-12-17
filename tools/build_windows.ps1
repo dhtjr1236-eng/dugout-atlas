@@ -5,6 +5,9 @@ param(
 $ErrorActionPreference = "Stop"
 if ($env:OS -ne "Windows_NT") { throw "Build on Windows 11." }
 $Root = Split-Path -Parent $PSScriptRoot
+# Resolve names and relative paths before changing working directory or sanitizing PATH.
+$Python = (Get-Command -Name $Python -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
+if (-not $Python) { throw 'Python executable not found.' }
 $BuildPath = $env:PATH
 Push-Location $Root
 try {

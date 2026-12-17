@@ -222,7 +222,7 @@ def test_home_retranslation_and_narrow_layout(app,language):
     set_language(language)
     view=HomeView();view.resize(500,820);view.show();app.processEvents()
     assert view._columns==1
-    assert view.title.text()==tr('A home for every part of the season')
+    assert view.title.text()==tr('Season overview')
     assert view.horizontalScrollBar().maximum()==0
     view.close();set_language('en')
 

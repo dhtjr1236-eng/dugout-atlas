@@ -8,8 +8,9 @@ import PyQt6
 root = Path(SPECPATH).resolve().parents[1]
 datas = [(str(root / name), str(Path(name).parent)) for name in (
     'config/translations.json', 'config/theme.qss', 'config/dark.qss',
+    'config/chevron_up.svg', 'config/chevron_down.svg',
     'config/brand_logo.png', 'config/player_names_seed.json', 'config/player_names_verified.json', 'database/schema.sql',
-    'docs/WINDOWS_PACKAGING_GUIDE_KO.md',
+    'docs/WINDOWS_PACKAGING_GUIDE_KO.md', 'docs/WINDOWS_INSTALLER_BUILD_KO.md',
     'tools/installer/LICENSE.windows-setup-shell', 'tools/installer/UPSTREAM.md',
 )]
 datas += [(str(root / 'build/licenses'), 'licenses')]
@@ -18,6 +19,7 @@ binaries, hiddenimports = [], []
 datas += collect_data_files('pybaseball', excludes=['**/tests/**'])
 hiddenimports += collect_submodules('pybaseball', filter=lambda name: '.tests' not in name)
 hiddenimports += ['PyQt6.QtSvg', 'PyQt6.QtSvgWidgets', 'matplotlib.backends.backend_qtagg']
+hiddenimports += ['lxml', 'lxml.etree', 'lxml._elementpath', 'bs4.builder._lxml']
 version = tomllib.loads((root / 'pyproject.toml').read_text(encoding='utf-8'))['project']['version']
 version_tuple = tuple(map(int, version.split('.'))) + (0,) * (4 - len(version.split('.')))
 version_info = VSVersionInfo(ffi=FixedFileInfo(filevers=version_tuple, prodvers=version_tuple,

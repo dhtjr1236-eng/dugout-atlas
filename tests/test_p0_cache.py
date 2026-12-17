@@ -314,10 +314,12 @@ def test_da04_real_transport_status_and_retry(db, monkeypatch):
         response.status_code = [503, 200, 429][len(attempts)]
         response.headers["Retry-After"] = "3"
         response._content = b'{"data":[{"xMLBAMID":111,"WAR":2}]}'
+        response._content_consumed = True
         attempts.append(kwargs["timeout"])
         return response
-    monkeypatch.setattr(fg.requests, "get", get)
-    monkeypatch.setattr(fg.time, "sleep", lambda *_: None)
+    from services import base_http
+    monkeypatch.setattr(requests.Session, "get", get)
+    monkeypatch.setattr(base_http.time, "sleep", lambda *_: None)
     assert svc.get_batter(111, "A", 2025)["fWAR"] == 2
     for _ in range(2):
         with pytest.raises(HttpError) as error:

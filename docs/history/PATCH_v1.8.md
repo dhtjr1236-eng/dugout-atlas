@@ -14,7 +14,7 @@
 
 기존 fWAR, 선수/경기/홈/비교, QSettings, 데이터 위치 선택, DB·캐시를 유지합니다. 데이터 자동 이동·초기화는 없습니다. 설치·실행은 기존 `install.bat`, `run.bat`을 사용합니다. 기존 v1.7 검토용 ZIP을 v1.8 위에 다시 적용하지 마세요.
 
-[상세 사용법](OPS_RACE_GUIDE_KO.md) · [설치와 설정](USER_GUIDE.md)
+[상세 사용법](OPS_RACE_GUIDE_KO.md) · [설치와 설정](../USER_GUIDE.md)
 
 ## 검증
 
