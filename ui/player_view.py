@@ -9,7 +9,8 @@ from datetime import UTC, datetime
 import math
 from typing import Any
 
-from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
+from charts.scorecard import ScorecardCanvas, apply_axes, fit_period_ticks, format_labels, set_period_ticks
+from config.theme_tokens import chart_colors
 from matplotlib.figure import Figure
 from PyQt6.QtCore import QEvent, Qt, pyqtSignal
 from PyQt6.QtWidgets import (
@@ -326,7 +327,9 @@ class PlayerView(QWidget):
             if card is not self.war_card:
                 card.title_label.setMinimumHeight(self.war_card.title_label.sizeHint().height())
         for canvas in self.chart_tabs.findChildren(QWidget, 'playerOverviewChart'):
-            canvas.setFixedHeight(canvas.property("compactPlot") or self._chart_height(available))
+            figure=getattr(canvas,"figure",None)
+            if figure is not None:
+                canvas.setFixedHeight(self._chart_height(available,figure))
         self.chart_tabs.fit_page()
         stacked = available < 1440
         if stacked != self._hero_stacked:
@@ -721,7 +724,7 @@ class PlayerView(QWidget):
         )
 
     def _trend_chart(self, metric: str) -> ModernSplineChart:
-        chart = ModernSplineChart()
+        chart = ModernSplineChart(editorial=True)
 
         rows: list[tuple[str, float]] = []
         for row in self._trend_rows:
@@ -736,16 +739,21 @@ class PlayerView(QWidget):
                 rows.append((str(row.get("Period") or len(rows) + 1), number))
 
         chart.setProperty("hasSeries", bool(rows))
-        chart.plot_trend(range(len(rows)), [value for _, value in rows], label=metric)
-        chart.ax.set_title(tr(f"{metric} Trend"))
-        chart.ax.set_ylabel(tr(metric))
-        chart.ax.set_xlabel(tr("Period"))
-        if metric == "wRC+":
-            chart.ax.axhline(100, linestyle="--", linewidth=1, color="#64748B")
+        labels=[label for label,_ in rows]
+        xs=set_period_ticks(chart.ax,labels)
         if rows:
-            chart.ax.set_xticks(range(len(rows)), [label for label, _ in rows])
-            chart.ax.tick_params(axis="x", rotation=45 if len(rows) > 8 else 0)
-        chart.fig.tight_layout(pad=1.8)
+            metric_name="fWAR" if metric=="WAR" else metric
+            chart.plot_trend(xs,[value for _,value in rows],label=metric_name,
+                             end_label=f"{rows[-1][1]:.2f}" if metric=="WAR" else f"{rows[-1][1]:.0f}")
+            apply_axes(chart.ax,f"{metric_name} Trend")
+            chart.ax.set_ylabel(tr(metric_name))
+            chart.ax.set_xlabel(tr("Period"))
+            if metric == "wRC+":
+                chart.ax.axhline(100,linestyle="--",linewidth=.85,color=chart_colors()["border"])
+            elif any(v<0 for _,v in rows):
+                chart.ax.axhline(0,linewidth=.85,color=chart_colors()["border"])
+            fit_period_ticks(chart.ax,self.scroll.viewport().width())
+            format_labels(chart.ax)
         chart.draw_idle()
         return chart
 
@@ -872,8 +880,16 @@ class PlayerView(QWidget):
         fit_table(self.pitch_table, 290)
 
     def _set_charts(self, charts: list[tuple[str, Figure | QWidget]]) -> None:
-        from matplotlib import pyplot as plt
         selected = self.chart_tabs.currentIndex()
+        if not hasattr(self,"_revealed_charts"):
+            self._revealed_charts=set()
+        profile=self._bundle.profile.id if self._bundle is not None else None
+        context=(profile,self._profile_season,self.current_trend_period,
+                 self.current_chart_statcast_season,self.current_pitcher_statcast_period)
+        if getattr(self,"_reveal_context",None)!=context:
+            self._reveal_context=context
+            self._revealed_charts.clear()
+        reveals=[]
         while self.chart_tabs.count():
             widget = self.chart_tabs.widget(0)
             self.chart_tabs.removeTab(0)
@@ -883,11 +899,8 @@ class PlayerView(QWidget):
             layout = QVBoxLayout(holder)
             layout.setContentsMargins(4, 4, 4, 4)
             if isinstance(figure, Figure):
-                # These chart builders create pyplot figures. The tab takes ownership;
-                # do not retain unused managers or render plot chrome for a missing series.
                 has_data = any(axis.has_data() for axis in figure.axes)
-                plt.close(figure)
-                canvas = FigureCanvasQTAgg(figure) if has_data else None
+                canvas = ScorecardCanvas(figure) if has_data else None
             else:
                 canvas = figure if figure.property("hasSeries") is not False else None
                 if canvas is None:
@@ -900,21 +913,29 @@ class PlayerView(QWidget):
             else:
                 canvas.setObjectName("playerOverviewChart")
                 canvas.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
-                if title == "Pitch Usage":
-                    height = min(320, max(240, len(figure.axes[0].get_yticks()) * 33 + 55))
-                    canvas.setProperty("compactPlot", height)
-                    canvas.setAccessibleName(f"{tr(title)} · {tr('Pitches')}")
-                canvas.setFixedHeight(canvas.property("compactPlot") or
-                                      self._chart_height(self.scroll.viewport().width()))
+                canvas.setAccessibleName(f"{tr(title)} · {tr('Pitches')}" if title=="Pitch Usage" else tr(title))
+                canvas.setFixedHeight(self._chart_height(self.scroll.viewport().width(),canvas.figure))
+                if title not in self._revealed_charts:
+                    context_at_build=self._reveal_context
+                    def consumed(t=title,c=context_at_build):
+                        if c==self._reveal_context: self._revealed_charts.add(t)
+                    reveals.append((canvas,consumed))
                 layout.addWidget(canvas)
             self.chart_tabs.addTab(holder, tr(title))
         if 0 <= selected < self.chart_tabs.count():
             self.chart_tabs.setCurrentIndex(selected)
+        for canvas,consumed in reveals:
+            canvas.arm_reveal(consumed=consumed)
         self.chart_tabs.fit_page()
 
     @staticmethod
-    def _chart_height(width):
-        return min(320, max(240, int(width * .33)))
+    def _chart_height(width, figure):
+        kind=getattr(figure,"_atlas_kind","trend")
+        if kind=="bars":
+            return min(482,max(156,66+33*getattr(figure,"_atlas_rows",3)))
+        if kind=="metric":
+            return min(226,max(168,round(width*.235)))
+        return min(335,max(198,round(width*.34)))
 
     def _show_sources(self, bundle: PlayerBundle) -> None:
         # Show the actual metadata for this bundle, not a generic list of sites.

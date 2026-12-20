@@ -166,6 +166,43 @@ class FanGraphsService:
             min(300, self._cache_ttl_days(end) * 86400), fetch, limit=16,
         ).copy()
 
+    @provider_cache.sourced("FanGraphs")
+    def get_team_stint_war(self, fg_team_id: int, season: int, pitcher: bool) -> dict:
+        """Team-filtered player leaderboard, never the default MLB-wide total."""
+        if not 1 <= fg_team_id <= 30:
+            return {"rows": {}, "as_of": ""}
+        params = self._api_params(season, season, pitcher)
+        params.update(team=str(fg_team_id), pageitems="250")
+
+        def fetch():
+            payload = self._request_json(FG_LEADERS_URL, params)
+            rows = payload.get("data") if isinstance(payload, dict) else None
+            if not isinstance(rows, list) or payload.get("totalCount") != len(rows):
+                raise HttpError("Incomplete FanGraphs team leaderboard")
+            out, duplicates = {}, set()
+            for row in rows:
+                if (not isinstance(row, dict) or finite(row.get("teamid")) != fg_team_id
+                        or finite(row.get("Season")) != season):
+                    continue
+                pid = finite(row.get("xMLBAMID"))
+                # Zero-PA pitchers returned by the hitters endpoint do not count.
+                # A pitcher can have 0 IP and still have faced batters.
+                if (pid is None or not pid.is_integer() or pid <= 0
+                        or (not pitcher and (finite(row.get("PA")) or 0) <= 0)):
+                    continue
+                pid = int(pid)
+                if pid in out:
+                    duplicates.add(pid)
+                else:
+                    out[pid] = finite(row.get("WAR"))
+            return {"rows": {pid: war for pid, war in out.items() if pid not in duplicates and war is not None},
+                    "as_of": datetime.now(UTC).date().isoformat()}
+
+        return provider_cache.request(
+            self, "FanGraphs", provider_cache.key(FG_LEADERS_URL, params),
+            self._cache_ttl_days(season) * 86400, fetch, limit=32,
+        )
+
     def _fangraphs_id(self, player_id: int) -> int | None:
         """Best-effort Chadwick lookup used only after direct MLBAM matching."""
         cached = self._fg_id_cache.get(int(player_id))

@@ -4,9 +4,9 @@
 
 Dugout Atlas는 MLB 경기 기록에서 출발해 선수의 시즌 성적과 투구·타격 데이터를 함께 살펴보는 Windows 데스크톱 앱입니다.
 
-**[Windows x64 다운로드](https://github.com/dhtjr1236-eng/dugout-atlas/releases/latest)** · [설치와 데이터 백업](docs/WINDOWS_PACKAGING_GUIDE_KO.md) · [v2.0 변경 사항](docs/PATCH_v2.0.md)
+**[Windows x64 다운로드](https://github.com/dhtjr1236-eng/dugout-atlas/releases/latest)** · [설치와 데이터 백업](docs/WINDOWS_PACKAGING_GUIDE_KO.md) · [v2.1 변경 사항](docs/PATCH_v2.1.md)
 
-이 문서와 화면은 **v2.0** 기준입니다. 다운로드 링크는 가장 최근에 공개된 버전으로 연결됩니다. 설치 전 릴리스의 버전을 확인하세요.
+이 문서와 화면은 **v2.1** 기준입니다. 다운로드 링크는 가장 최근에 공개된 버전으로 연결됩니다. 설치 전 릴리스의 버전을 확인하세요.
 
 ![애런 저지의 2025년 타격 기록과 배트 트래킹, 타구 속도 분포](docs/images/player.png)
 

@@ -30,7 +30,7 @@ def test_profile_starts_with_graph_and_optional_details(view):
     view.set_result(payload)
     assert view.details.isHidden()
     assert view.profile.rowCount() > 0
-    assert view.canvas.minimumHeight() >= 300
+    assert 182 <= view.canvas.height() < 300
     annotations = [text.get_text() for text in view.figure.axes[0].texts]
     assert all('Md ' in text and '50% [' in text and 'mph' in text for text in annotations)
     assert 'Central 50%' in view.profile_summary.text()

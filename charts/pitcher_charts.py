@@ -4,25 +4,15 @@ from config.i18n import tr
 
 from typing import Any
 
-import matplotlib.pyplot as plt
 from matplotlib.figure import Figure
 
 from config.theme_tokens import chart_colors
+from services.stat_rules import finite
+from charts.scorecard import chart_figure, fit_period_ticks, format_labels, observations, runway_bars, set_period_ticks
 
 
 def _figure(title: str) -> tuple[Figure, Any]:
-    colors = chart_colors()
-    fig, ax = plt.subplots(figsize=(6.6, 3.6))
-    fig.patch.set_facecolor(colors["figure"])
-    ax.set_facecolor(colors["axes"])
-    ax.tick_params(colors=colors["muted"])
-    for spine in ax.spines.values():
-        spine.set_color(colors["border"])
-    ax.title.set_color(colors["text"])
-    ax.xaxis.label.set_color(colors["muted"])
-    ax.yaxis.label.set_color(colors["muted"])
-    ax.set_title(tr(title))
-    fig.subplots_adjust(left=0.12, right=0.97, bottom=0.20, top=0.84)
+    fig, ax, _ = chart_figure(title)
     return fig, ax
 
 
@@ -32,7 +22,8 @@ def pitch_usage(pitches: list[dict[str, Any]]) -> Figure:
     if rows:
         labels = [str(row.get("pitch_type")) for row in rows]
         values = [float(row.get("Usage %") or 0) for row in rows]
-        ax.pie(values, labels=labels, autopct="%1.1f%%", textprops={"color": chart_colors()["text"]})
+        fig._atlas_kind,fig._atlas_rows="bars",len(values)
+        runway_bars(ax,list(zip(labels,values)),percents=True)
     else:
         ax.text(0.5, 0.5, "No pitch data", ha="center", va="center", transform=ax.transAxes, color=chart_colors()["text"])
     return fig
@@ -44,9 +35,10 @@ def run_value(pitches: list[dict[str, Any]]) -> Figure:
     if rows:
         labels = [str(row.get("pitch_type")) for row in rows]
         values = [float(row.get("Run Value") or 0) for row in rows]
-        ax.bar(labels, values)
-        ax.tick_params(axis="x", rotation=25)
-        ax.set_ylabel(tr("Runs prevented"))
+        fig._atlas_kind,fig._atlas_rows="bars",len(values)
+        runway_bars(ax,list(zip(labels,values)),diverging=True)
+        ax.set_xlabel(tr("Runs prevented"))
+        format_labels(ax)
     else:
         ax.text(0.5, 0.5, "No run-value data", ha="center", va="center", transform=ax.transAxes, color=chart_colors()["text"])
     return fig
@@ -62,13 +54,13 @@ def velocity_history(history: list[dict[str, Any]]) -> Figure:
     if rows:
         periods = [str(row["Period"]) for row in rows]
         values = [float(row.get("Avg Velocity") or 0) for row in rows]
-        ax.plot(periods, values, marker="o")
-        ax.tick_params(axis="x", rotation=30)
+        xs=set_period_ticks(ax,periods)
+        observations(ax,xs,values,"mph",end_label=f"{values[-1]:.1f}")
+        fit_period_ticks(ax,660)
         ax.set_ylabel(tr("mph"))
         pitch = next((str(row.get("Pitch")) for row in rows if row.get("Pitch")), "Fastball")
         ax.set_xlabel(tr(f"Period · {pitch}"))
-        if len(values) == 1:
-            ax.scatter(periods, values)
+        format_labels(ax)
     else:
         ax.text(
             0.5,
@@ -88,9 +80,8 @@ def whiff_by_pitch(pitches: list[dict[str, Any]]) -> Figure:
     if rows:
         labels = [str(row.get("pitch_type")) for row in rows]
         values = [float(row.get("Whiff %") or 0) for row in rows]
-        ax.bar(labels, values)
-        ax.tick_params(axis="x", rotation=25)
-        ax.set_ylabel(tr("Whiff %"))
+        fig._atlas_kind,fig._atlas_rows="bars",len(values)
+        runway_bars(ax,list(zip(labels,values)),percents=True)
     else:
         ax.text(0.5, 0.5, "No Whiff% data", ha="center", va="center", transform=ax.transAxes, color=chart_colors()["text"])
     return fig

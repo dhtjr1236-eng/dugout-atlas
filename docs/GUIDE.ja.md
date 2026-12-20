@@ -1,6 +1,6 @@
 # Windows で使う
 
-[最新の公開版](https://github.com/dhtjr1236-eng/dugout-atlas/releases/latest)で、同じバージョンの `Setup.exe` と `SHA256SUMS.txt` を入手します。Windows 10/11 x64 が対象です。PowerShell で `Get-FileHash -Algorithm SHA256 .\DugoutAtlas-v2.0-Setup.exe` のファイル名を実際の名前に置き換え、結果が一覧と一致することを確認します。一致しない場合は実行しないでください。
+[最新の公開版](https://github.com/dhtjr1236-eng/dugout-atlas/releases/latest)で、同じバージョンの `Setup.exe` と `SHA256SUMS.txt` を入手します。Windows 10/11 x64 が対象です。PowerShell で `Get-FileHash -Algorithm SHA256 .\DugoutAtlas-v2.1-Setup.exe` のファイル名を実際の名前に置き換え、結果が一覧と一致することを確認します。一致しない場合は実行しないでください。
 
 更新時はアプリを閉じ、データをバックアップしてから既存のインストール先を選びます。既定のプログラムの場所は `%LOCALAPPDATA%\Programs\Dugout Atlas` です。初期言語は韓国語です。右上の **설정** から日本語を選択して保存し、再起動します。
 

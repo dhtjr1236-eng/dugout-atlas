@@ -1,17 +1,20 @@
 import numpy as np
 
-from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg as FigureCanvas
+from PyQt6.QtWidgets import QSizePolicy
+from charts.scorecard import ScorecardCanvas, apply_axes, observations
 from matplotlib.figure import Figure
 from scipy.interpolate import make_interp_spline
 
 from config.theme_tokens import chart_colors, glow_enabled
 
 
-class ModernSplineChart(FigureCanvas):
-    def __init__(self, parent=None):
-        self.fig = Figure(figsize=(8, 3.5))
-
+class ModernSplineChart(ScorecardCanvas):
+    def __init__(self, parent=None, *, editorial=False):
+        self.editorial=editorial
+        self.fig = Figure(figsize=(8, 3.5),layout="constrained" if editorial else None)
         super().__init__(self.fig)
+        if not editorial:
+            self.setSizePolicy(QSizePolicy.Policy.Expanding,QSizePolicy.Policy.Expanding)
 
         self.setParent(parent)
 
@@ -20,6 +23,9 @@ class ModernSplineChart(FigureCanvas):
         self._setup_theme()
 
     def _setup_theme(self):
+        if self.editorial:
+            apply_axes(self.ax)
+            return
         colors = chart_colors()
 
         self.fig.set_facecolor(colors["figure"])
@@ -44,7 +50,7 @@ class ModernSplineChart(FigureCanvas):
             alpha=0.8,
         )
 
-    def plot_trend(self, x_data, y_data, label="OPS"):
+    def plot_trend(self, x_data, y_data, label="OPS", end_label=None):
         self.ax.clear()
 
         self._setup_theme()
@@ -56,6 +62,10 @@ class ModernSplineChart(FigureCanvas):
 
         x = x[valid]
         y = y[valid]
+
+        if self.editorial:
+            observations(self.ax,x,y,label,end_label=end_label)
+            return
 
         if not len(x):
             colors = chart_colors()

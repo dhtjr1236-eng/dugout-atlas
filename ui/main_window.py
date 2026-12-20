@@ -348,11 +348,11 @@ class MainWindow(QMainWindow):
             if advanced is not None:
                 advanced.tabs.setCurrentWidget(advanced.race)
 
-    def set_games(self, games: list[GameSummary]) -> None:
-        current_pk = None
+    def set_games(self, games: list[GameSummary], *, preferred_game_pk: int | None = None) -> None:
+        current_pk = preferred_game_pk
         scroll = self.game_list.verticalScrollBar().value()
         current_row = self.game_list.currentRow()
-        if 0 <= current_row < len(self._games):
+        if preferred_game_pk is None and 0 <= current_row < len(self._games):
             current_pk = self._games[current_row].game_pk
         self._games = games
         self.no_games.setVisible(not games)
@@ -375,9 +375,13 @@ class MainWindow(QMainWindow):
             if game.game_pk == current_pk:
                 select_row = index
         if games:
-            self.game_list.setCurrentRow(select_row if select_row >= 0 else 0)
+            if select_row >= 0 or preferred_game_pk is None:
+                self.game_list.setCurrentRow(select_row if select_row >= 0 else 0)
             if select_row >= 0:
-                self.game_list.verticalScrollBar().setValue(scroll)
+                if preferred_game_pk is None:
+                    self.game_list.verticalScrollBar().setValue(scroll)
+                else:
+                    self.game_list.scrollToItem(self.game_list.item(select_row))
         else:
             self.home_view.set_game_detail(None)
             self.game_view.clear_game()

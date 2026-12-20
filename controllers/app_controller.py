@@ -9,7 +9,7 @@ from dataclasses import replace
 from datetime import date
 from typing import Any, Callable
 
-from PyQt6.QtCore import QObject, QTimer
+from PyQt6.QtCore import QDate, QObject, QTimer
 
 from database.sqlite_manager import SQLiteManager
 from models.game import GameDetail, GameSummary
@@ -37,6 +37,7 @@ class AppController(QObject):
         self.league = LeagueService(self.mlb)
         self.season = date.today().year
         self.selected_game_pk: int | None = None
+        self._ranked_game_target = None
         self.selected_player_id: int | None = None
         self._closing = False
         self._threads: set[TaskThread] = set()
@@ -71,6 +72,10 @@ class AppController(QObject):
         self.window.search_player_selected.connect(self.load_player)
         self.window.league_refresh_requested.connect(self.load_league)
         self.window.team_stats_requested.connect(self.load_team_stats)
+        self.window.league_view.team_players_requested.connect(self.load_team_players)
+        self.window.league_view.ranked_player_requested.connect(self.load_player)
+        self.window.league_view.rank_history_requested.connect(self.load_team_rank_history)
+        self.window.league_view.ranked_game_requested.connect(self.open_ranked_game)
         self.window.bref_import_requested.connect(self.import_bref_file)
         self.window.refresh_requested.connect(self._refresh_requested)
         from ui.settings_dialog import open_settings
@@ -242,6 +247,9 @@ class AppController(QObject):
                 self.season = int(date_text[:4])
             except ValueError:
                 self.season = date.today().year
+        target = getattr(self,"_ranked_game_target",None)
+        if target is not None and target[0] != date_text:
+            self._ranked_game_target = None
         self._last_schedule_date = date_text
         self.window.home_view.set_schedule_state("loading", date_text)
         self.window.set_busy(tr(f"Loading games for {date_text}…"))
@@ -259,16 +267,40 @@ class AppController(QObject):
 
         def success(games: list[GameSummary]) -> None:
             self.window.home_view.set_schedule_state("ready" if games else "empty", date_text, len(games))
-            self.window.set_games(games)
-            self.window.set_busy(tr(f"{len(games)} games loaded"))
+            target = getattr(self,"_ranked_game_target",None)
+            if target is not None and target[0] == date_text:
+                self._ranked_game_target = None
+                self.window.set_games(games, preferred_game_pk=target[1])
+                if not any(game.game_pk == target[1] for game in games):
+                    self.select_game(target[1])
+            else:
+                self.window.set_games(games)
+                self.window.set_busy(tr(f"{len(games)} games loaded"))
 
         def failure(message: str) -> None:
             self.window.home_view.set_schedule_state("error", date_text)
-            self._default_error(message)
+            target = getattr(self,"_ranked_game_target",None)
+            if target is not None and target[0] == date_text:
+                self._ranked_game_target = None
+                self.select_game(target[1])
+            else:
+                self._default_error(message)
 
         self._run_latest("schedule", date_text, task, success, failure)
 
+    def open_ranked_game(self, game_pk: int, date_text: str) -> None:
+        day = QDate.fromString(date_text,"yyyy-MM-dd")
+        if not day.isValid() or game_pk <= 0:
+            return
+        self.window.tabs.setCurrentWidget(self.window.game_view)
+        self._ranked_game_target = (date_text, game_pk)
+        if self.window.date_edit.date() != day:
+            self.window.date_edit.setDate(day)  # dateChanged -> load_schedule
+        else:
+            self.load_schedule(date_text)
+
     def select_game(self, game_pk: int) -> None:
+        self._ranked_game_target = None  # A newer manual game selection wins.
         self.selected_game_pk = game_pk
         self.load_game_detail(game_pk)
 
@@ -792,6 +824,47 @@ class AppController(QObject):
             self._default_error(message)
 
         self._run_latest("standings", season, task, success, failure)
+
+    def load_team_players(self, team_id: int, season: int) -> None:
+        from services.team_player_leaders import team_fangraphs_war, team_player_board
+        view = self.window.league_view
+        key = (team_id, season)
+
+        async def task():
+            return await team_player_board(self.mlb, self.players.bref.local_store, team_id, season)
+
+        def failed(_trace):
+            empty = {"rows": [], "mlb_ok": False, "has_war": False, "as_of": ""}
+            view.set_team_players(key, {"hitting": empty, "pitching": empty})
+
+        self._run_latest("team-player-board", key, task,
+                         lambda data: view.set_team_players(key, data), failed)
+
+        async def fg_task():
+            return await team_fangraphs_war(self.players.fangraphs, team_id, season)
+
+        def fg_failed(_trace):
+            empty = {"status":"error","rows":{},"as_of":""}
+            view.set_team_fangraphs(key, {"hitting":empty,"pitching":empty})
+
+        self._run_latest("team-fangraphs-war", key, fg_task,
+                         lambda data: view.set_team_fangraphs(key, data), fg_failed)
+
+    def load_team_rank_history(self, team_id: int, season: int, role: str) -> None:
+        from services.team_rank_history import METRICS, team_rank_history
+        if role not in METRICS:
+            return
+        view = self.window.league_view
+        key = (team_id,season)
+
+        async def task():
+            return await team_rank_history(self.mlb,team_id,season,role)
+
+        def success(data):
+            view.set_rank_history(key, role, data)
+
+        self._run_latest(f"team-rank-history-{role}", key, task, success,
+                         lambda _trace: success({"status":"unavailable","rows":[],"games":0}))
 
     def load_team_stats(self, team_id: int) -> None:
         view = self.window.league_view

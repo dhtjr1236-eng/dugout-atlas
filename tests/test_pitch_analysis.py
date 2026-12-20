@@ -114,7 +114,8 @@ def test_player_summary_cards_bind_bundle_and_trend_uses_spline_chart():
     assert 'wOBA  0.381' in view.war_card.subtext_label.text()
     war_chart = view.chart_tabs.widget(3).findChild(ModernSplineChart)
     assert war_chart is not None
-    assert len(war_chart.ax.lines[0].get_xdata()) > 4
+    assert list(war_chart.ax.lines[0].get_ydata()) == [2.1,3.0,3.7,4.2]
+    assert len(war_chart.ax.lines[0].get_xdata()) == 4  # no invented spline observations
     for chart_index in (0, 1, 2):
         view.chart_tabs.setCurrentIndex(chart_index)
         assert not view.trend_controls.isHidden()

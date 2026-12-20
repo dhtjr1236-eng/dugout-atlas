@@ -97,28 +97,17 @@ def available_bundle(bundle: PlayerBundle) -> PlayerBundle:
 
 def pitch_distribution(pitches: list[dict]) -> Figure:
     """Report raw pitch mix without re-normalizing a partial sample into a whole pie."""
-    palette = chart_colors()
-    plot = Figure(figsize=(6.6, 2.6), facecolor=palette["figure"])
+    from charts.scorecard import chart_figure, runway_bars
+    plot,ax,_ = chart_figure("Pitch Usage",grid="x",kind="bars")
     rows = [(str(row.get("pitch_type") or "N/A"), rate, display_metric("Pitches", row.get("Pitches")))
             for row in pitches if (rate := points(row.get("Usage %"))) is not None]
     if not rows:
+        plot.delaxes(ax)
         return plot
     rows.sort(key=lambda row: row[1], reverse=True)
-    plot.subplots_adjust(left=.10, right=.785, bottom=.17, top=.94)
-    ax = plot.add_subplot(111, facecolor=palette["axes"])
-    ax.set_xlim(0, 100)
-    ax.set_xticks(range(0, 101, 25), [f"{rate}%" for rate in range(0, 101, 25)])
-    ax.set_yticks(range(len(rows)), [code for code, _, _ in rows])
-    ax.tick_params(axis="both", length=0, labelsize=9, colors=palette["muted"], pad=6)
-    ax.spines[:].set_visible(False)
-    ax.set_ylim(len(rows) - .5, -.5)
-    thickness = min(.38, len(rows) * .10)
-    for i, (_, rate, count) in enumerate(rows):
-        ax.barh(i, 100, height=thickness, color=palette["border"], alpha=.35)
-        ax.barh(i, rate, height=thickness, color=palette["primary"])
-        label = f"{rate:.1f}%" + (f" · n={count}" if count != "N/A" else "")
-        ax.text(1.02, i, label, transform=ax.get_yaxis_transform(), va="center",
-                color=palette["text"], fontsize=9)
+    plot._atlas_rows=len(rows)
+    labels=[f"{rate:.1f}%" + (f" · n={count}" if count != "N/A" else "") for _,rate,count in rows]
+    runway_bars(ax,[(name,rate) for name,rate,_ in rows],percents=True,labels=labels)
     return plot
 
 
