@@ -6,8 +6,7 @@ from config.i18n import bind_translation, tr
 from ui.widgets.player_presentation import ActivePageTabs, fit_table
 from config.theme_tokens import chart_colors
 from matplotlib.figure import Figure
-from matplotlib.font_manager import FontProperties, fontManager
-from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
+from charts.scorecard import ScorecardCanvas, apply_axes, format_labels, runway_bars
 from PyQt6.QtCore import pyqtSignal
 from PyQt6.QtWidgets import (
     QWidget, QVBoxLayout, QPushButton, QLabel, QComboBox,
@@ -22,6 +21,8 @@ class PitchAnalysisView(QWidget):
         super().__init__(parent)
         self.payload: dict[str, Any] = {}
         self._state = 'idle'
+        self._profile_reveal_key = None
+        self._match_reveal_key = None
         root = QVBoxLayout(self)
         self.load = QPushButton(tr('Load pitcher analysis'))
         self.load.clicked.connect(self.requested.emit)
@@ -36,9 +37,9 @@ class PitchAnalysisView(QWidget):
         self.metric.addItem(tr('Spin distribution (rpm)'), 'release_spin_rate')
         layout.addWidget(self.metric)
         self.profile_help = self.label(layout)
-        self.figure = Figure(figsize=(7, 3.8))
-        self.canvas = FigureCanvasQTAgg(self.figure)
-        self.canvas.setMinimumHeight(300)
+        self.figure = Figure(figsize=(7, 2.7),layout="constrained")
+        self.canvas = ScorecardCanvas(self.figure)
+        self.canvas.setMinimumHeight(182)
         layout.addWidget(self.canvas)
         self.profile_pitch = QComboBox()
         layout.addWidget(self.profile_pitch)
@@ -68,8 +69,8 @@ class PitchAnalysisView(QWidget):
         layout.addWidget(self.match_choice)
         self.match_summary = self.label(layout)
         self.match_sample = self.label(layout)
-        self.match_figure = Figure(figsize=(7, 2.4))
-        self.match_canvas = FigureCanvasQTAgg(self.match_figure)
+        self.match_figure = Figure(figsize=(7, 1.7),layout="constrained")
+        self.match_canvas = ScorecardCanvas(self.match_figure)
         self.match_canvas.setMinimumHeight(160)
         layout.addWidget(self.match_canvas)
         self.matchup = QTableWidget()
@@ -194,14 +195,8 @@ class PitchAnalysisView(QWidget):
     @staticmethod
     def axes(figure: Figure):
         figure.clear()
-        colors = chart_colors()
-        figure.patch.set_facecolor(colors['figure'])
         ax = figure.add_subplot(111)
-        ax.set_facecolor(colors['axes'])
-        ax.tick_params(colors=colors['text'])
-        for spine in ax.spines.values():
-            spine.set_color(colors['border'])
-        return ax, colors
+        return ax, apply_axes(ax,grid="x")
 
     def refresh_presentation(self) -> None:
         """Called after the app translates existing widgets; calculations stay untouched."""
@@ -226,25 +221,33 @@ class PitchAnalysisView(QWidget):
                   [[r['pitch'], r['n'], r['total'], r['missing'], r.get('median'), r.get('iqr'), r.get('sd'), r.get('p10'), r.get('p90')] for r in rows], details_help)
         self.detail_help.setText(tr('Whiskers show P10–P90, not minima and maxima. SD describes spread, not quality.'))
         self.metric.setToolTip(tr('Velocity: release speed in mph.' if unit == 'mph' else 'Spin: rotations per minute (rpm).'))
+        self.canvas.finish_reveal()
         ax, colors = self.axes(self.figure)
         valid = [r for r in rows if r['n']]
         # Existing stored quartiles and percentiles are used directly, without recomputation.
         self._has_distribution = bool(valid)
-        self.canvas.setFixedHeight(max(300, 54 * len(valid)))
+        self.canvas.setFixedHeight(max(182, 78+36*len(valid)))
         stats = [dict(label=f"{r['pitch']}  N={r['n']}", med=r['median'], q1=r['q1'], q3=r['q3'],
                       whislo=r['p10'], whishi=r['p90'], fliers=[]) for r in valid]
         if stats:
-            ax.bxp(stats, vert=False, showfliers=False,
-                   boxprops={'color': colors['text']}, whiskerprops={'color': colors['muted']},
-                   capprops={'color': colors['muted']}, medianprops={'color': colors['primary']})
+            artists=ax.bxp(stats, orientation="horizontal", showfliers=False,
+                   patch_artist=True,widths=.46,
+                   boxprops={"facecolor":colors["track"],"edgecolor":colors["border"]},
+                   whiskerprops={"color":colors["muted"],"linewidth":.85},
+                   capprops={"color":colors["muted"],"linewidth":.85},
+                   medianprops={"color":colors["primary"],"linewidth":1.8})
+            for group in artists.values():
+                for artist in group: artist._atlas_fade=True
+            ax.invert_yaxis()
             for i, row in enumerate(valid, 1):
                 # Numeric chart annotations are language-independent; Qt explains their names.
                 text = f"Md {row['median']:.2f} {unit}\n50% [{row['q1']:.2f}, {row['q3']:.2f}] {unit}"
-                ax.text(1.02, i, text, transform=ax.get_yaxis_transform(), va='center', fontsize=9, color=colors['text'])
+                note=ax.text(1.028, i, text, transform=ax.get_yaxis_transform(), va='center', fontsize=9, color=colors['text'])
+                note._atlas_label=True
         else:
             ax.text(.5, .5, '—', transform=ax.transAxes, ha='center', color=colors['text'])
         ax.set_xlabel(unit, color=colors['text'])
-        self.figure.subplots_adjust(left=.17, right=.66, bottom=.17, top=.95)
+        format_labels(ax)
         self.canvas.draw_idle()
         selected = next((r for r in rows if r['pitch'] == self.profile_pitch.currentData()), None)
         if selected and selected['n']:
@@ -268,32 +271,31 @@ class PitchAnalysisView(QWidget):
         self.fill(self.matchup, ['Context', 'Pitch', 'Pitches', 'Usage numerator/denominator', 'Usage %', 'Whiffs / swings · Whiff %', 'Outcome N', 'Sample'], table_rows,
                   {'Usage %': 'Usage denominator: classified pitches in this context.', 'Whiffs / swings · Whiff %': 'Whiff denominator: swings, not all pitches.'})
         r = next((r for r in match_rows if f"{r['condition']}:{r['pitch']}" == self.match_choice.currentData()), None)
+        self.match_canvas.finish_reveal()
         ax, colors = self.axes(self.match_figure)
         if r:
             whiff = self.number(r['whiff'])+'%' if r['whiff'] is not None else tr('Not calculated')
             fraction = '—' if r['swings'] is None else f"{r['whiffs']}/{r['swings']}"
             self.match_summary.setText(f"{r['condition']} / {r['pitch']} · "+tr('Usage %')+f" {r['usage']:.2f}% ({r['pitches']}/{r['denominator']}) · Whiff {whiff} ({fraction})")
             self.match_sample.setText(tr('Pitches')+f" {r['pitches']} · "+tr('Swings')+f" {self.number(r['swings'])} · "+tr('Outcome N')+f" {r['outcome_n']}/{r['pitches']} · "+tr('Interpret with caution' if r['small'] else 'Observed sample'))
-            values = [r['usage'], r['whiff']]
-            for i, value in enumerate(values):
-                if value is not None:
-                    ax.barh(i, value, color=colors['primary'])
-                    ax.text(min(value+1, 98), i, f'{value:.2f}%', va='center', color=colors['text'])
-            ax.set_yticks([0, 1], [tr('Usage %'), 'Whiff %'])
-            families = {f.name for f in fontManager.ttflist}
-            font = FontProperties(family=[name for name in ['Malgun Gothic', 'Yu Gothic', 'Noto Sans CJK KR', 'DejaVu Sans'] if name in families])
-            for label in ax.get_yticklabels():
-                label.set_fontproperties(font)
-            ax.set_xlim(0, 110)
+            values=[r['usage'],r['whiff']]
+            labels=[f"{v:.2f}%" if v is not None else tr("Not calculated") for v in values]
+            runway_bars(ax,list(zip(("Usage %","Whiff %"),values)),percents=True,labels=labels)
         else:
             self.match_summary.setText(tr('No data'))
             self.match_sample.setText(tr('Unverified'))
-        ax.set_xlabel('%', color=colors['text'])
-        self.match_figure.subplots_adjust(left=.15, right=.97, bottom=.25, top=.93)
-        self.match_canvas.setFixedHeight(168)
+        self.match_canvas.setFixedHeight(158)
         fit_table(self.profile, 210)
         fit_table(self.matchup, 270)
         self._visibility()
+        new_profile=(id(self.payload),self.metric.currentData()) if stats else None
+        if new_profile!=self._profile_reveal_key:
+            self._profile_reveal_key=new_profile
+            self.canvas.arm_reveal(new_profile is not None)
+        new_match=(id(self.payload),self.match_choice.currentData()) if r else None
+        if new_match!=self._match_reveal_key:
+            self._match_reveal_key=new_match
+            self.match_canvas.arm_reveal(new_match is not None)
         self.match_canvas.draw_idle()
 
 # Dugout Atlas

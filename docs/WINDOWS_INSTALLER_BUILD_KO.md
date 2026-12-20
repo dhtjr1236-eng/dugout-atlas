@@ -12,7 +12,7 @@ py -3.13 -m venv .venv
 .\tools\build_setup.ps1 -Iscc "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
 ```
 
-PyInstaller가 `dist/v2.0/DugoutAtlas`에 프로그램과 런타임을 생성합니다. Inno Setup이 이 폴더를 패키징합니다. `release/`의 설치 파일과 소스 ZIP을 SHA-256 목록과 대조하고 ZIP의 `SOURCE-MANIFEST.json`을 확인하세요. 빌드 도구와 라이브러리의 고지는 `_internal/licenses`에 포함됩니다.
+PyInstaller가 `dist/v2.1/DugoutAtlas`에 프로그램과 런타임을 생성합니다. Inno Setup이 이 폴더를 패키징합니다. `release/`의 설치 파일과 소스 ZIP을 SHA-256 목록과 대조하고 ZIP의 `SOURCE-MANIFEST.json`을 확인하세요. 빌드 도구와 라이브러리의 고지는 `_internal/licenses`에 포함됩니다.
 
 기존 설치본이 없는 일회용 Windows 환경에서만 `.\tools\test_installer.ps1`을 실행합니다. 한글과 공백이 있는 경로에 설치한 후 독립 실행, 같은 버전 재설치, 제거와 검사 데이터 보존을 확인합니다. 이전 버전에서의 업그레이드는 별도로 검증하세요. `--self-test`는 외부 데이터 제공처를 호출하지 않습니다.
 

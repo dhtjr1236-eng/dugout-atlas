@@ -5,7 +5,7 @@ from datetime import date
 from PyQt6.QtCore import QDate, pyqtSignal
 from PyQt6.QtWidgets import QWidget, QVBoxLayout, QFormLayout, QSpinBox, QDateEdit, QComboBox, QCheckBox, QPushButton, QLabel, QTableWidget, QGroupBox
 from matplotlib.figure import Figure
-from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
+from charts.scorecard import ScorecardCanvas, apply_axes, format_labels, observations
 from config.i18n import tr
 from services.freshness import source_ttl_days
 from services.statcast_service import StatcastService
@@ -64,9 +64,10 @@ class PitchChangeView(QWidget):
         self.table = QTableWidget()
         self.table.setMaximumHeight(270)
         root.addWidget(self.table)
-        self.figure = Figure(figsize=(7, 5))
-        self.canvas = FigureCanvasQTAgg(self.figure)
-        self.canvas.setFixedHeight(360)
+        self.figure = Figure(figsize=(7, 3.2),layout="constrained")
+        self.canvas = ScorecardCanvas(self.figure)
+        self.canvas.setFixedHeight(315)
+        self._reveal_key=None
         root.addWidget(self.canvas)
         self.samples = QTableWidget()
         self.samples.setMaximumHeight(220)
@@ -121,7 +122,7 @@ class PitchChangeView(QWidget):
     def refresh_presentation(self, *_args) -> None:
         from ui.pitch_analysis_view import PitchAnalysisView as Presentation
         from config.theme_tokens import chart_colors
-        from matplotlib.dates import AutoDateLocator, ConciseDateFormatter
+        from matplotlib.dates import AutoDateLocator, ConciseDateFormatter, date2num
         year = self.season.value()
         start, end = StatcastService.season_dates(year)
         self.notice.setText(tr('Regular-season pitches only') + f' · {start} → {end}\n' +
@@ -157,6 +158,7 @@ class PitchChangeView(QWidget):
         self.difference.setText(' · '.join(f"{tr(field)}: {Presentation.number(metric['delta_median'])} {metric['unit']}" for field, metric in r['metrics'].items())+' ('+tr('After minus before')+')' if r else '')
         table_rows = []
         samples = []
+        self.canvas.finish_reveal()
         self.figure.clear()
         colors = chart_colors()
         self.figure.patch.set_facecolor(colors['figure'])
@@ -164,10 +166,7 @@ class PitchChangeView(QWidget):
             unit = 'mph' if index == 0 else 'rpm'
             metric = r['metrics'][field] if r else None
             ax = self.figure.add_subplot(2, 1, index+1)
-            ax.set_facecolor(colors['axes'])
-            ax.tick_params(colors=colors['text'])
-            for spine in ax.spines.values():
-                spine.set_color(colors['border'])
+            apply_axes(ax)
             ax.set_ylabel(unit, color=colors['text'])
             if metric:
                 for side in ('before','after'):
@@ -180,14 +179,13 @@ class PitchChangeView(QWidget):
                 if points:
                     xs = [date.fromisoformat(v['date']) for v in points]
                     # NaN breaks the line for observed dates with no valid metric.
-                    ax.plot(xs, [v['median'] if v['median'] is not None else float('nan') for v in points], marker='o', color=colors['primary'])
+                    observations(ax,xs,[v['median'] if v['median'] is not None else float('nan') for v in points],unit)
                     for x,v in zip(xs,points):
-                        if v['median'] is not None:
-                            ax.annotate(f"N={v['n']}",(x,v['median']),xytext=(0,5),textcoords='offset points',fontsize=7,color=colors['text'])
                         samples.append([tr(field),v['date'],v['median'],v['n'],v['missing'],v['excluded'],tr('Interpret with caution' if v['small'] else 'Observed sample')])
                 cut = date.fromisoformat(p['cutoff'])
-                ax.axvline(cut,color=colors['muted'],linestyle='--')
-                ax.text(cut, .98, p['cutoff'],transform=ax.get_xaxis_transform(),va='top',color=colors['text'],fontsize=8)
+                ax.axvline(cut,color=colors['border'],linestyle="--",linewidth=.85)
+                ax.annotate(p['cutoff'],(date2num(cut),.98),xycoords=ax.get_xaxis_transform(),
+                            xytext=(4,-1),textcoords="offset points",va="top",fontsize=8,color=colors['muted'])
                 locator = AutoDateLocator(minticks=2,maxticks=5)
                 ax.xaxis.set_major_locator(locator)
                 ax.xaxis.set_major_formatter(ConciseDateFormatter(locator))
@@ -197,14 +195,18 @@ class PitchChangeView(QWidget):
             table_rows.append([field,tr('Unverified'),'—','—','—','—','—',tr('Unavailable')])
         Presentation.fill(self.table,['Metric','Period','Median','IQR','Valid N','Missing','Excluded','Sample'],table_rows,{})
         Presentation.fill(self.samples,['Metric','Date','Median','Valid N','Missing','Excluded','Sample'],samples,{})
-        self.figure.subplots_adjust(left=.14,right=.96,top=.94,bottom=.09,hspace=.4)
         has_result = self.state in ('ready', 'partial') and r is not None
         for widget in (self.difference, self.table, self.help, *(label.parentWidget() for label in self.cards.values())):
             widget.setVisible(has_result)
         self.counts.setVisible(bool(self.payload) and self.state not in ('loading', 'failed'))
         self.samples.setVisible(has_result and bool(samples))
-        self.canvas.setVisible(has_result and any(
-            pt['median'] is not None for metric in r['metrics'].values() for pt in metric['points']))
+        chart_visible=has_result and any(
+            pt['median'] is not None for metric in r['metrics'].values() for pt in metric['points'])
+        self.canvas.setVisible(chart_visible)
+        key=(id(self.payload),r['pitch']) if chart_visible else None
+        if key!=self._reveal_key:
+            self._reveal_key=key
+            self.canvas.arm_reveal(chart_visible)
         self.pitch.setEnabled(has_result)
         from ui.widgets.player_presentation import fit_table
         fit_table(self.table, 270)

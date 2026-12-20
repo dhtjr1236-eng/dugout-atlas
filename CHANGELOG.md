@@ -1,3 +1,9 @@
+## 2.1 — 팀 선수 순위와 역전 경기
+
+- 리그 순위표에서 팀을 우클릭하면 해당 정규시즌의 타자·투수 기록과 fWAR·bWAR를 따로 정렬할 수 있습니다.
+- 타자 누적 홈런과 투수 누적 탈삼진 순위가 뒤집힌 경기에서 GameDay로 바로 이동할 수 있습니다.
+- [v2.1 변경 사항](docs/PATCH_v2.1.md)
+
 ## 2.0 — Game navigation, player records and Bat Tracking
 
 - Follow a box score into the correct season. Review final-game totals and pitching decisions from Gameday.

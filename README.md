@@ -4,9 +4,9 @@ English · [한국어](README.ko.md) · [日本語](README.ja.md)
 
 Dugout Atlas is a Windows desktop app for studying MLB games and player performance. Open a box score, follow a player into the season behind it, and compare the results with pitch and swing data.
 
-**[Download for Windows x64](https://github.com/dhtjr1236-eng/dugout-atlas/releases/latest)** · [Installation and first game](docs/USER_GUIDE.md) · [What changed in 2.0](docs/PATCH_v2.0.md)
+**[Download for Windows x64](https://github.com/dhtjr1236-eng/dugout-atlas/releases/latest)** · [Installation and first game](docs/USER_GUIDE.md) · [What changed in 2.1](docs/PATCH_v2.1.md)
 
-This branch documents **v2.0**. The download opens the latest published release. Check the version there before installing.
+This branch documents **v2.1**. The download opens the latest published release. Check the version there before installing.
 
 ![Aaron Judge’s 2025 batting record, bat speed, swing length and exit velocity distribution in Dugout Atlas](docs/images/player.png)
 

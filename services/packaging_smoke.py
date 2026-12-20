@@ -35,6 +35,7 @@ class PackagingSmoke:
         advanced = None
         try:
             from PyQt6.QtCore import Qt
+            from PyQt6.QtGui import QContextMenuEvent
             from config.paths import resource_path
             from config.settings import SETTINGS, DB_PATH
             from models.player import PlayerBundle, PlayerProfile
@@ -112,6 +113,66 @@ class PackagingSmoke:
             window.bref_button.click()
             app.processEvents()
             result['checks'].append('four independent sources and B-Ref import controls')
+
+            league = window.league_view
+            league.team_players_requested.disconnect(controller.load_team_players)
+            league.rank_history_requested.disconnect(controller.load_team_rank_history)
+            league.ranked_game_requested.disconnect(controller.open_ranked_game)
+            league.set_standings([{"team_id":117,"team":"Houston Astros","wins":88}],2024)
+            controller.season = 2024
+            window.tabs.setCurrentWidget(league)
+            app.processEvents()
+            table = league.standings_table
+            pos = table.visualItemRect(table.item(0,0)).center()
+            app.sendEvent(table.viewport(),QContextMenuEvent(QContextMenuEvent.Reason.Mouse,pos,
+                                                              table.viewport().mapToGlobal(pos)))
+            board = league._rank_dialog
+            assert board is not None and league.rank_key == (117,2024)
+            team = {"rows":[{"id":670541,"name":"Yordan Alvarez","bWAR":5.3,"PA":600}],
+                    "mlb_ok":True,"has_war":True,"as_of":"2024-09-30"}
+            league.set_team_players((117,2024),{"hitting":team,"pitching":team})
+            league.set_team_fangraphs((117,2024),{
+                "hitting":{"status":"ok","rows":{670541:5.23},"as_of":"2024-09-30"}})
+            assert board.tables["hitting"].item(0,1).text() == "5.30"
+            assert board.tables["hitting"].item(0,2).text() == "5.23"
+            history_requests, games = [], []
+            league.rank_history_requested.connect(lambda *data: history_requests.append(data))
+            league.ranked_game_requested.connect(lambda *data: games.append(data))
+            board.history_button.click()
+            assert history_requests == [(117,2024,"hitting")]
+            from services.team_rank_history import _replay
+            rows = _replay([
+                {"pk":1,"day":"2024-04-26","number":1,"double":False,"opponent":"Colorado"},
+                {"pk":746560,"day":"2024-04-27","number":1,"double":False,"opponent":"Colorado"},
+            ], {670541:{},514888:{}}, {1:{670541:5,514888:6},746560:{670541:2}})
+            assert len(rows) == 1
+            league.set_rank_history((117,2024),"hitting",{
+                "status":"ok","games":2,"rows":rows,"names":{670541:"Yordan Alvarez",514888:"Jose Altuve"}})
+            board.open_game_button.click()
+            assert games == [(746560,"2024-04-27")] and league._rank_dialog is None
+            result['checks'].append('team player WAR columns and rank reversal GameDay navigation')
+
+            player.set_bundle(PlayerBundle(PlayerProfile(100002, "Packaging Test Batter", position="RF"),
+                statcast={"Hard Hit %":51.2},
+                history=[{"Season":2024,"WAR":2.2,"wRC+":122},{"Season":2025,"WAR":3.3,"wRC+":135}]))
+            from charts.scorecard import ScorecardCanvas
+            player.chart_tabs.setCurrentIndex(2)
+            bar_canvas=player.chart_tabs.currentWidget().findChild(ScorecardCanvas)
+            assert bar_canvas.figure.axes[0].patches[0].get_height()==51.2
+            player.chart_tabs.setCurrentIndex(3)
+            line_canvas=player.chart_tabs.currentWidget().findChild(ScorecardCanvas)
+            assert list(line_canvas.figure.axes[0].lines[0].get_ydata())==[2.2,3.3]
+            assert line_canvas._score_motion is None  # smoke enables reduced motion
+            from pandas import DataFrame
+            from services.pitch_change import analyze_change
+            change=player.pitch_analysis.change
+            raw=DataFrame(dict(pitcher=[100001]*3,pitch_type=["FF"]*3,game_type=["R"]*3,
+                               game_date=["2025-06-30","2025-07-01","2025-07-03"],
+                               release_speed=[91,94,95],release_spin_rate=[2000,2100,2200]))
+            change.set_result(analyze_change(raw,100001,2025,"2025-07-01"))
+            change.canvas.draw()
+            assert change.figure.axes[0].texts[0].get_text()=="2025-07-01"
+            result['checks'].append('player scorecard bars, observed-period trend and cutoff rendering')
 
             chart = ModernSplineChart()
             chart.plot_trend([1, 2, 3, 4], [.7, .8, .75, .9], 'OPS')

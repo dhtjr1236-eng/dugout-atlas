@@ -2,7 +2,7 @@
 
 [최신 공개 릴리스](https://github.com/dhtjr1236-eng/dugout-atlas/releases/latest)에서 같은 버전의 `Setup.exe`와 `SHA256SUMS.txt`를 받습니다. Windows 10/11 x64용입니다. 소스 ZIP은 개발용이며 설치판은 Python을 따로 설치하지 않아도 됩니다.
 
-PowerShell에서 `Get-FileHash -Algorithm SHA256 .\DugoutAtlas-v2.0-Setup.exe`의 파일명을 받은 버전에 맞춰 바꾸고, 결과를 체크섬 파일의 해당 행과 대조하세요. 파일이 다르면 실행하지 마세요. 해시 일치는 게시자 서명을 대신하지 않습니다.
+PowerShell에서 `Get-FileHash -Algorithm SHA256 .\DugoutAtlas-v2.1-Setup.exe`의 파일명을 받은 버전에 맞춰 바꾸고, 결과를 체크섬 파일의 해당 행과 대조하세요. 파일이 다르면 실행하지 마세요. 해시 일치는 게시자 서명을 대신하지 않습니다.
 
 앱을 닫고 기존 설치 폴더를 선택해 업데이트합니다. 기본 설치 위치는 `%LOCALAPPDATA%\Programs\Dugout Atlas`입니다. 설치판은 사용자별로 실행되며 설정은 Qt의 사용자 설정 저장소에 남습니다.
 

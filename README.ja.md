@@ -4,9 +4,9 @@
 
 Dugout Atlas は、MLB の試合記録から選手のシーズン成績をたどり、投球やスイングのデータを調べられる Windows 用デスクトップアプリです。
 
-**[Windows x64 版をダウンロード](https://github.com/dhtjr1236-eng/dugout-atlas/releases/latest)** · [インストールとバックアップ](docs/GUIDE.ja.md) · [v2.0 の変更点](docs/PATCH_v2.0.md)
+**[Windows x64 版をダウンロード](https://github.com/dhtjr1236-eng/dugout-atlas/releases/latest)** · [インストールとバックアップ](docs/GUIDE.ja.md) · [v2.1 の変更点](docs/PATCH_v2.1.md)
 
-このページの画面は **v2.0** のものです。リンク先には最新の公開版が表示されます。インストール前にバージョンをご確認ください。
+このページの画面は **v2.1** のものです。リンク先には最新の公開版が表示されます。インストール前にバージョンをご確認ください。
 
 ![アーロン・ジャッジの2025年の打撃成績、バットスピード、打球速度の分布](docs/images/player.png)
 

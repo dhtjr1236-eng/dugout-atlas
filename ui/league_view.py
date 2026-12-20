@@ -76,10 +76,16 @@ class _Cell(QTableWidgetItem):
 class LeagueView(QWidget):
     refresh_requested = pyqtSignal()
     team_selected = pyqtSignal(int)
+    team_players_requested = pyqtSignal(int, int)
+    ranked_player_requested = pyqtSignal(int, int)
+    rank_history_requested = pyqtSignal(int, int, str)
+    ranked_game_requested = pyqtSignal(int, str)
 
     def __init__(self) -> None:
         super().__init__()
         self.displayed_season = None
+        self._rank_dialog = None
+        self.rank_key = None
         self._standings = []
         self._stats = []
         self._loading = False
@@ -103,6 +109,10 @@ class LeagueView(QWidget):
         controls.addWidget(self.team_search, 1)
         self.refresh_button = QPushButton(tr("Refresh Standings"))
         self.refresh_button.clicked.connect(self.refresh_requested)
+        self.rank_button = QPushButton(tr("Team player rankings"))
+        self.rank_button.setToolTip(tr("Right-click a team to see its players."))
+        self.rank_button.clicked.connect(lambda: self._rank_row(self.tabs.currentWidget(), self.tabs.currentWidget().currentRow()))
+        controls.addWidget(self.rank_button)
         controls.addWidget(self.refresh_button)
         root.addLayout(controls)
 
@@ -162,6 +172,8 @@ class LeagueView(QWidget):
             item = table.horizontalHeaderItem(column)
             item.setToolTip(tr("Sort by column heading. A dash (—) means no data."))
         table.setSortingEnabled(True)
+        table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        table.customContextMenuRequested.connect(lambda p: self._rank_context(table, p))
         table.cellDoubleClicked.connect(lambda row, _: self._open_team(table, row))
         for key in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
             shortcut = QShortcut(QKeySequence(key), table)
@@ -249,6 +261,8 @@ class LeagueView(QWidget):
 
     def set_standings(self, rows: list[dict[str, Any]], season=None) -> None:
         self._loading = self._failed = False
+        if self._rank_dialog is not None and self.displayed_season != season:
+            self._rank_dialog.close()
         self.displayed_season = season
         self._standings = rows
         self.detail_team_id = self._detail = None
@@ -277,6 +291,52 @@ class LeagueView(QWidget):
         self._detail_failed = False
         self._render_team()
         self.team_selected.emit(team_id)
+
+
+    def _rank_row(self, table, row):
+        if row < 0 or row >= table.rowCount() or table.isRowHidden(row):
+            return
+        item = table.item(row, 0)
+        team_id = item.data(_TEAM_ID) if item else None
+        if not team_id or not self.displayed_season:
+            return
+        if self._rank_dialog is not None:
+            self._rank_dialog.close()
+        from ui.team_player_board import TeamPlayerBoard
+        key = (team_id, self.displayed_season)
+        dialog = TeamPlayerBoard(item.text(), self.displayed_season, self)
+        dialog.player_open.connect(lambda pid, yr=key[1]: self.ranked_player_requested.emit(pid, yr))
+        dialog.history_requested.connect(lambda role, k=key: self.rank_history_requested.emit(*k, role))
+        dialog.game_open.connect(self.ranked_game_requested.emit)
+        self._rank_dialog = dialog
+        self.rank_key = key
+        dialog.finished.connect(lambda _: self._rank_closed(dialog))
+        dialog.show()
+        self.team_players_requested.emit(*key)
+
+    def _rank_closed(self, dialog):
+        if self._rank_dialog is dialog:
+            self._rank_dialog = None
+            self.rank_key = None
+
+    def set_team_players(self, key, data):
+        if key == self.rank_key and self._rank_dialog is not None:
+            self._rank_dialog.set_result(data)
+
+    def set_team_fangraphs(self, key, data):
+        if key == self.rank_key and self._rank_dialog is not None:
+            self._rank_dialog.set_fangraphs(data)
+
+    def set_rank_history(self, key, role, data):
+        if key == self.rank_key and self._rank_dialog is not None:
+            self._rank_dialog.set_history(role, data)
+
+    def _rank_context(self, table, point):
+        row = table.indexAt(point).row()
+        # Keyboard context menu events do not necessarily carry a cell point.
+        if row < 0 and point.x() < 0:
+            row = table.currentRow()
+        self._rank_row(table, row)
 
     def _standing_double_click(self, row, _column):
         self._open_team(self.standings_table, row)

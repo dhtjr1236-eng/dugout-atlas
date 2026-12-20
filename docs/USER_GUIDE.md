@@ -5,7 +5,7 @@
 ## Install or update
 
 1. Open the [latest published release](https://github.com/dhtjr1236-eng/dugout-atlas/releases/latest). Choose the x64 Setup executable and its matching SHA256SUMS file. The installer includes Python. GitHub’s automatic source archives are for developers.
-2. In PowerShell, run `Get-FileHash -Algorithm SHA256 .\DugoutAtlas-v2.0-Setup.exe` with the version you downloaded. Compare the full hash against the installer line. Stop if it differs. A checksum alone cannot authenticate a publisher.
+2. In PowerShell, run `Get-FileHash -Algorithm SHA256 .\DugoutAtlas-v2.1-Setup.exe` with the version you downloaded. Compare the full hash against the installer line. Stop if it differs. A checksum alone cannot authenticate a publisher.
 3. Close all running copies. Back up the data folder before updating. Select the existing installation directory for an update. The default is `%LOCALAPPDATA%\Programs\Dugout Atlas`.
 4. Start the app. On a new profile, open **설정** at the upper right, select your language, save and restart. Settings also includes theme, accent, reduced motion and refresh controls.
 
