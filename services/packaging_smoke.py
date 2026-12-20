@@ -163,7 +163,16 @@ class PackagingSmoke:
             line_canvas=player.chart_tabs.currentWidget().findChild(ScorecardCanvas)
             assert list(line_canvas.figure.axes[0].lines[0].get_ydata())==[2.2,3.3]
             assert line_canvas._score_motion is None  # smoke enables reduced motion
-            result['checks'].append('player scorecard bars and observed-period trend')
+            from pandas import DataFrame
+            from services.pitch_change import analyze_change
+            change=player.pitch_analysis.change
+            raw=DataFrame(dict(pitcher=[100001]*3,pitch_type=["FF"]*3,game_type=["R"]*3,
+                               game_date=["2025-06-30","2025-07-01","2025-07-03"],
+                               release_speed=[91,94,95],release_spin_rate=[2000,2100,2200]))
+            change.set_result(analyze_change(raw,100001,2025,"2025-07-01"))
+            change.canvas.draw()
+            assert change.figure.axes[0].texts[0].get_text()=="2025-07-01"
+            result['checks'].append('player scorecard bars, observed-period trend and cutoff rendering')
 
             chart = ModernSplineChart()
             chart.plot_trend([1, 2, 3, 4], [.7, .8, .75, .9], 'OPS')

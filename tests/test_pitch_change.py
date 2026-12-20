@@ -133,6 +133,8 @@ def test_ui_buttons_samples_and_translation(language):
     v.set_result(analyze_change(frame(),669373,2025,'2025-07-01'))
     assert v.table.rowCount()==8 and v.samples.rowCount()==6
     assert len(v.figure.axes)==2 and len(v.figure.axes[0].lines)==2
+    v.canvas.draw()
+    assert v.figure.axes[0].texts[0].get_text()=="2025-07-01"
     assert '30' in v.help.text() and 'IVB' in v.help.text()
     assert view.tabs.count()==3
     translate_widgets(view)

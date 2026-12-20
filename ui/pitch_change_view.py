@@ -122,7 +122,7 @@ class PitchChangeView(QWidget):
     def refresh_presentation(self, *_args) -> None:
         from ui.pitch_analysis_view import PitchAnalysisView as Presentation
         from config.theme_tokens import chart_colors
-        from matplotlib.dates import AutoDateLocator, ConciseDateFormatter
+        from matplotlib.dates import AutoDateLocator, ConciseDateFormatter, date2num
         year = self.season.value()
         start, end = StatcastService.season_dates(year)
         self.notice.setText(tr('Regular-season pitches only') + f' · {start} → {end}\n' +
@@ -184,7 +184,7 @@ class PitchChangeView(QWidget):
                         samples.append([tr(field),v['date'],v['median'],v['n'],v['missing'],v['excluded'],tr('Interpret with caution' if v['small'] else 'Observed sample')])
                 cut = date.fromisoformat(p['cutoff'])
                 ax.axvline(cut,color=colors['border'],linestyle="--",linewidth=.85)
-                ax.annotate(p['cutoff'],(cut,.98),xycoords=ax.get_xaxis_transform(),
+                ax.annotate(p['cutoff'],(date2num(cut),.98),xycoords=ax.get_xaxis_transform(),
                             xytext=(4,-1),textcoords="offset points",va="top",fontsize=8,color=colors['muted'])
                 locator = AutoDateLocator(minticks=2,maxticks=5)
                 ax.xaxis.set_major_locator(locator)

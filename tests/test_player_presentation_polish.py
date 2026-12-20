@@ -117,6 +117,8 @@ def case_actual_player_window(monkeypatch):
         a.change.set_result(analyze_change(frame(), 669373, 2025, '2025-07-01'))
         settle()
         assert a.change.canvas.isVisible() and a.change.table.isVisible() and a.change.samples.isVisible()
+        a.change.canvas.draw()  # Test real rendering, not only deferred widget state.
+        snap('01b-pitcher-change', a.change.canvas)
         for w in (a.change.canvas, a.change.samples, a.change.help):
             assert 0 <= w.geometry().top() < w.geometry().bottom() < a.change.height()
         a.change.failed()
@@ -126,7 +128,8 @@ def case_actual_player_window(monkeypatch):
         a.set_result(analyze_pitches(actual(), 669373, 2025))
         settle()
         heights['profile'] = panel.pitch_analysis_box.height()
-        assert a.canvas.isVisible() and a.canvas.height() >= 300 and a.profile.rowCount() > 0
+        assert a.canvas.isVisible() and 182 <= a.canvas.height() <= 260 and a.profile.rowCount() > 0
+        a.canvas.draw()
         page = a.tabs.currentWidget()
         assert a.details_toggle.geometry().bottom() < page.height()
         a.details_toggle.click()
@@ -146,8 +149,8 @@ def case_actual_player_window(monkeypatch):
                          {'pitch_type':'SL', 'Usage %':30., 'Run Value':2., 'Whiff %':30.}]
         win.show_player(p)
         settle()
-        assert 240 <= panel.chart_tabs.currentWidget().findChild(
-            type(a.canvas), 'playerOverviewChart').height() <= 320
+        assert 156 <= panel.chart_tabs.currentWidget().findChild(
+            type(a.canvas), 'playerOverviewChart').height() <= 198
         panel.chart_tabs.setCurrentIndex(2)  # Empty velocity must not reserve space for other tabs
         settle()
         assert panel.chart_tabs.height() < 140
