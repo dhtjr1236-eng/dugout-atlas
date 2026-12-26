@@ -10,6 +10,7 @@ datas = [(str(root / name), str(Path(name).parent)) for name in (
     'config/translations.json', 'config/theme.qss', 'config/dark.qss',
     'config/chevron_up.svg', 'config/chevron_down.svg',
     'config/brand_logo.png', 'config/player_names_seed.json', 'config/player_names_verified.json', 'database/schema.sql',
+    'config/doctor/codes.json', 'config/doctor/knowledge.json', 'config/doctor/authority.json', 'config/doctor/manifest.json',
     'docs/WINDOWS_PACKAGING_GUIDE_KO.md', 'docs/WINDOWS_INSTALLER_BUILD_KO.md',
     'tools/installer/LICENSE.windows-setup-shell', 'tools/installer/UPSTREAM.md',
 )]

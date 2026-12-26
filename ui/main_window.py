@@ -35,6 +35,8 @@ from ui.home_view import HomeView
 from ui.league_view import LeagueView
 from ui.lineup_view import LineupView
 from ui.player_view import PlayerView
+from ui.replay_view import ReplayView
+from ui.strategy_view import StrategyView
 from ui.motion import reduced_motion, reveal_height
 from ui.scorebook import GameRows, LoadingCompanion, WorkspaceTabs, line_icon
 from ui.source_guide import SourceGuide
@@ -98,6 +100,19 @@ class MainWindow(QMainWindow):
         self._update_sidebar_label(False)
         top.addWidget(self.games_sidebar_button)
         top.addSpacing(8)
+        self.back_button, self.forward_button = QPushButton(), QPushButton()
+        for button, label, shortcut, step in ((self.back_button, 'Back', 'Alt+Left', -1),
+                                              (self.forward_button, 'Forward', 'Alt+Right', 1)):
+            button.setObjectName('historyStep')
+            button.setAccessibleName(tr(label))
+            button.setToolTip(f'{tr(label)}  ({shortcut})')
+            button.setEnabled(False)
+            button.clicked.connect(lambda _checked=False, s=step: self._travel(s))
+            QShortcut(QKeySequence(shortcut), self).activated.connect(lambda s=step: self._travel(s))
+            top.addWidget(button)
+        self._history: list[tuple[QWidget, tuple[int, int] | None]] = []
+        self._history_at = -1
+        self._traveling = self._history_open = False
         self.search = PlayerSearchBox()
         self.search.setObjectName('globalSearch')
         self.search.setClearButtonEnabled(True)
@@ -198,17 +213,27 @@ class MainWindow(QMainWindow):
         self.tabs.tabBar().setCursor(Qt.CursorShape.PointingHandCursor)
         self.home_view = HomeView()
         self.game_view = GameView()
+        self.replay_view = ReplayView()
         self.lineup_view = LineupView()
         self.player_view = PlayerView()
         self.compare_view = CompareView()
         self.league_view = LeagueView()
+        self.strategy_view = StrategyView()
         self.tabs.addTab(self.home_view, tr("Home"))
         self.tabs.addTab(self.game_view, tr("Gameday"))
+        self.tabs.addTab(self.replay_view, tr("Replay"))
         self.tabs.addTab(self.lineup_view, tr("Lineups"))
         self.tabs.addTab(self.player_view, tr("Player"))
         self.tabs.addTab(self.compare_view, tr("Compare"))
         self.tabs.addTab(self.league_view, tr("Standings"))
+        self.tabs.addTab(self.strategy_view, tr("Strategy Lab"))
         self.tabs.setCurrentWidget(self.home_view)
+        for index in range(self.tabs.count()):
+            self.tabs.setTabToolTip(index, f"Ctrl+{index + 1}")
+            QShortcut(QKeySequence(f"Ctrl+{index + 1}"), self).activated.connect(
+                lambda i=index: self.tabs.setCurrentIndex(i))
+        self.tabs.currentChanged.connect(self._page_changed)
+        self._remember(self.home_view)
         splitter.addWidget(self.tabs)
         splitter.setSizes([330, 1110])
         splitter.setCollapsible(1, False)
@@ -239,9 +264,111 @@ class MainWindow(QMainWindow):
         self.home_view.navigate_requested.connect(self._navigate_home)
         self.home_view.game_requested.connect(lambda: self.tabs.setCurrentWidget(self.game_view))
         self.home_view.schedule_changed.connect(self.game_view.set_schedule_state)
+        self.home_view.board_game_requested.connect(self._open_board_game)
+        self.home_view.replay_requested.connect(lambda: self._open_replay(-1))
+        self.home_view.date_requested.connect(self._open_date)
+        self.game_view.replay_requested.connect(self._open_replay)
+        self.game_view.strategy_requested.connect(self._open_strategy)
+        self.replay_view.player_selected.connect(self._open_game_player)
+        self.replay_view.strategy_requested.connect(self._open_strategy)
+        self.replay_view.game_requested.connect(lambda: self.tabs.setCurrentWidget(self.game_view))
+        self.replay_view.date_focus_requested.connect(self._focus_date)
+        self.player_view.strategy_requested.connect(self._open_player_strategy)
 
         from ui.window_sizing import compact_main_window
         compact_main_window(self, 1440, 900)
+
+    # ── Moving between features ─────────────────────────────────────────────
+    def _remember(self, page: QWidget, player: tuple[int, int] | None = None) -> None:
+        """Browser-style history of pages, including which player was open."""
+        if self._traveling:
+            return
+        entry = page, player
+        if self._history_at >= 0 and self._history[self._history_at] == entry:
+            return
+        if self._history_open and self._history[self._history_at][0] is page:
+            self._history[self._history_at] = entry     # Same action: tab, then player.
+        else:
+            del self._history[self._history_at + 1:]
+            self._history.append(entry)
+            del self._history[:-60]
+            self._history_at = len(self._history) - 1
+            self._history_open = True
+            QTimer.singleShot(0, self._settle_history)
+        self._show_history()
+
+    def _settle_history(self) -> None:
+        self._history_open = False
+
+    def _show_history(self) -> None:
+        self.back_button.setEnabled(self._history_at > 0)
+        self.forward_button.setEnabled(self._history_at < len(self._history) - 1)
+
+    def _player_entry(self) -> tuple[int, int] | None:
+        controller = getattr(self, 'controller', None)
+        player = getattr(controller, 'selected_player_id', None)
+        if player is None:
+            return None
+        return player, getattr(controller, 'selected_player_season', None) or controller.season
+
+    def _page_changed(self, _index: int) -> None:
+        page = self.tabs.currentWidget()
+        self._remember(page, self._player_entry() if page is self.player_view else None)
+
+    def _travel(self, step: int) -> None:
+        target = self._history_at + step
+        if not 0 <= target < len(self._history):
+            return
+        self._history_at = target
+        page, player = self._history[target]
+        current = self._player_entry()
+        self._traveling = True
+        try:
+            self.tabs.setCurrentWidget(page)
+            if player is not None and player != current and getattr(self, 'controller', None) is not None:
+                self.controller.load_player(*player)
+        finally:
+            self._traveling = False
+        self._show_history()
+
+    def _open_board_game(self, game_pk: int) -> None:
+        for row, game in enumerate(self._games):
+            if game.game_pk == game_pk:
+                self.game_list.setCurrentRow(row)
+        self.tabs.setCurrentWidget(self.game_view)
+
+    def _open_date(self, date_text: str) -> None:
+        day = QDate.fromString(date_text, 'yyyy-MM-dd')
+        if day.isValid():
+            self.date_edit.setDate(day)
+
+    def _open_replay(self, at_bat: int) -> None:
+        self.tabs.setCurrentWidget(self.replay_view)
+        if at_bat < 0 or not self.replay_view.select_at_bat(at_bat):
+            self.replay_view.start()
+
+    def _open_strategy(self, situation, batter_id: int) -> None:
+        self.strategy_view.set_situation(situation, self.game_view._club_codes)
+        self.tabs.setCurrentWidget(self.strategy_view)
+        controller = getattr(self, 'controller', None)
+        if controller is not None and batter_id:
+            controller.load_strategy_batter(batter_id, self.game_view.game_season or controller.season)
+
+    def _open_player_strategy(self) -> None:
+        bundle = self.player_view.current_bundle
+        if bundle is None or bundle.profile.is_pitcher:
+            return
+        controller = getattr(self, 'controller', None)
+        season = bundle.season or getattr(controller, 'selected_player_season', None) or self.date_edit.date().year()
+        self.strategy_view.expect_batter(bundle.profile.id)
+        self.strategy_view.set_batter(bundle.profile.id, self.player_view.name_label.text(), season, bundle.basic)
+        self.tabs.setCurrentWidget(self.strategy_view)
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        # Small windows keep the room for search; the shortcuts still work.
+        for button in (self.back_button, self.forward_button):
+            button.setVisible(self.width() >= 980)
 
     def _label_search(self):
         label = tr("Search player (e.g. Judge)")
@@ -268,6 +395,7 @@ class MainWindow(QMainWindow):
         self.search_icon.setIcon(line_icon('search', color))
         for button, glyph in ((self.settings_button, 'settings'), (self.refresh_button, 'refresh'),
                               (self.games_sidebar_button, 'sidebar'), (self.previous_day, 'prev'),
+                              (self.back_button, 'back'), (self.forward_button, 'forward'),
                               (self.next_day, 'next'), (self.bref_button, 'up' if self.bref_button.isChecked() else 'down')):
             button.setIcon(line_icon(glyph, color))
 
@@ -319,6 +447,8 @@ class MainWindow(QMainWindow):
         animation.start()
 
     def retranslate(self) -> None:
+        for button, label, shortcut in ((self.back_button, 'Back', 'Alt+Left'), (self.forward_button, 'Forward', 'Alt+Right')):
+            button.setToolTip(f'{tr(label)}  ({shortcut})')
         self._update_sidebar_label(self.games_sidebar_button.isChecked())
         self._label_search()
         self.games_heading.setText(tr('Games') + (f'  {len(self._games)}' if self._games else ''))
@@ -330,6 +460,12 @@ class MainWindow(QMainWindow):
     def _navigate_home(self, destination: str, season: int) -> None:
         controller = getattr(self, 'controller', None)
         if controller is None:
+            return
+        if destination == 'replay':
+            self._open_replay(-1)
+            return
+        if destination == 'strategy':
+            self.tabs.setCurrentWidget(self.strategy_view)
             return
         controller.season = season
         if destination == 'player':
@@ -355,6 +491,7 @@ class MainWindow(QMainWindow):
         if preferred_game_pk is None and 0 <= current_row < len(self._games):
             current_pk = self._games[current_row].game_pk
         self._games = games
+        self.home_view.set_games(games)
         self.no_games.setVisible(not games)
         self.games_heading.setText(tr('Games') + (f'  {len(games)}' if games else ''))
         self.game_list.clear()
@@ -362,7 +499,7 @@ class MainWindow(QMainWindow):
         for index, game in enumerate(games):
             away_score = "–" if game.away.score is None else str(game.away.score)
             home_score = "–" if game.home.score is None else str(game.home.score)
-            inning = f" | {game.inning_state} {game.inning}" if game.inning else ""
+            inning = f"  {game.inning_state} {game.inning}" if game.inning else ""
             text = (
                 f"{game.away.abbreviation or game.away.name} {away_score}\n"
                 f"{game.home.abbreviation or game.home.name} {home_score}\n"
@@ -385,6 +522,7 @@ class MainWindow(QMainWindow):
         else:
             self.home_view.set_game_detail(None)
             self.game_view.clear_game()
+            self.replay_view.clear_game()
             self.lineup_view.clear_game()
             self.statusBar().showMessage(tr("No MLB games found for this date"))
 
@@ -399,8 +537,14 @@ class MainWindow(QMainWindow):
         self.tabs.setCurrentWidget(self.player_view)
         self.controller.load_player(mlbam_id, season)
 
+    @property
+    def game_detail(self) -> GameDetail | None:
+        """The game on screen; None once its date or schedule is gone."""
+        return self.replay_view._detail
+
     def set_game_detail(self, detail: GameDetail) -> None:
         self.game_view.set_game(detail)
+        self.replay_view.set_game(detail)
         self.lineup_view.set_game(detail)
         self.home_view.set_game_detail(detail)
 
@@ -417,6 +561,11 @@ class MainWindow(QMainWindow):
         self.bref_drawer.bind(None)
         self.player_view.set_loading(player_id)
         self.tabs.setCurrentWidget(self.player_view)
+        entry = self._player_entry()
+        if entry is not None:
+            request = getattr(self.controller, '_player_request_key', None)
+            season = request[1] if request and request[0] == player_id and request[1] else entry[1]
+            self._remember(self.player_view, (player_id, season))
 
     def show_error(self, title: str, message: str) -> None:
         QMessageBox.warning(self, tr(title), tr(message))
@@ -461,6 +610,7 @@ class MainWindow(QMainWindow):
             self.game_selected.emit(self._games[row].game_pk)
 
     def _on_date_changed(self, qdate: QDate) -> None:
+        self.replay_view.clear_game()
         self.date_changed.emit(qdate.toString("yyyy-MM-dd"))
 
     def begin_shutdown(self) -> None:

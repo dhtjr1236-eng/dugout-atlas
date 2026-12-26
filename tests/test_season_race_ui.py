@@ -22,8 +22,7 @@ def app():
 
 @pytest.fixture
 def view(app):
-    # A previous settings test may have left localized labels enabled.
-    set_language('en')
+    set_language('en')  # Another module may have left its own language.
     w=SeasonRaceView(SimpleNamespace(fangraphs=FanGraphsService(MemoryDB())))
     w.players=[RacePlayer(1,'Player A','bat'),RacePlayer(2,'Player B','pit')]
     w.axis=real_axis();w.points=demo_points(w.axis);w._demo=True

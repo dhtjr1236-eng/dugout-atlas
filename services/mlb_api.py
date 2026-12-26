@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -98,6 +98,7 @@ class MLBApiService:
         linescore = game.get("linescore", {}) or {}
         status = game.get("status", {}) or {}
         venue = game.get("venue", {}) or {}
+        offense = linescore.get("offense")
         return GameSummary(
             game_pk=_id(game.get("gamePk", 0)),
             game_date=str(game.get("gameDate", "")),
@@ -118,7 +119,40 @@ class MLBApiService:
             inning=self._safe_int(linescore.get("currentInning")),
             inning_state=str(linescore.get("inningState", "")),
             venue=str(venue.get("name", "")),
+            outs=self._safe_int(linescore.get("outs")),
+            bases=(sum(1 << i for i, base in enumerate(("first", "second", "third")) if offense.get(base))
+                   if isinstance(offense, dict) else None),
+            game_type=str(game.get("gameType") or "R"),
         )
+
+    async def get_latest_game_day(self, before: date | str) -> dict[str, Any] | None:
+        """Most recent day before ``before`` with a completed MLB game.
+
+        Looks back two months first, then across a full off-season.
+        """
+        end = date.fromisoformat(before) if isinstance(before, str) else before
+        for start_days, end_days in ((60, 1), (210, 61)):
+            payload = await async_get_json(
+                f"{self.base}/v1/schedule",
+                params={"sportId": 1, "startDate": (end - timedelta(days=start_days)).isoformat(),
+                        "endDate": (end - timedelta(days=end_days)).isoformat(),
+                        "fields": "dates,date,games,gamePk,gameType,seriesDescription,status,abstractGameState,"
+                                  "detailedState,teams,away,home,team,name,score"},
+            )
+            for day in reversed(payload.get("dates") or []):
+                games = [game for game in day.get("games") or []
+                         if (game.get("status") or {}).get("abstractGameState") == "Final"
+                         and all(self._safe_int(((game.get("teams") or {}).get(side) or {}).get("score")) is not None
+                                 for side in ("away", "home"))]
+                if games:
+                    teams = games[-1]["teams"]
+                    return {"date": str(day["date"]), "count": len(games),
+                            "series": str(games[-1].get("seriesDescription") or ""),
+                            "away": str((teams["away"].get("team") or {}).get("name") or ""),
+                            "home": str((teams["home"].get("team") or {}).get("name") or ""),
+                            "away_score": self._safe_int(teams["away"]["score"]),
+                            "home_score": self._safe_int(teams["home"]["score"])}
+        return None
 
     async def get_live_game(self, game_pk: int) -> GameDetail:
         payload = await async_get_json(

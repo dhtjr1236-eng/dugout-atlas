@@ -1,0 +1,135 @@
+{
+  "schemaVersion": 1,
+  "about": "Dugout Atlas evidence-based diagnostic knowledge base. Each entry is a candidate matched only against observed runtime checks, never guessed.",
+  "entries": [
+    {
+      "id": "bref-network-breaker-open",
+      "area": "bref",
+      "title": "Baseball-Reference network access is temporarily paused",
+      "symptoms": [
+        "bWAR or OPS+/ERA+ shows Unavailable during live player lookup.",
+        "Baseball-Reference returned HTTP 403 or 429 and tripped the process circuit breaker."
+      ],
+      "cause": "Sports Reference rate-limits or blocks automated non-browser traffic with HTTP 403/429. Dugout Atlas pauses direct retries to avoid repeated blocking.",
+      "checks": [
+        "Inspect BaseballReferenceService._network_blocked() and _network_reason().",
+        "Check whether an official local B-Ref WAR snapshot is already imported in BRefLocalStore."
+      ],
+      "fixes": [
+        "Download the official WAR archive in a browser and import it with Import B-Ref file.",
+        "If your network or IP changed, reset the B-Ref circuit breaker and retry."
+      ],
+      "confidence": "verified",
+      "codes": ["DA1001"],
+      "action_ids": ["bref.importLocalFile", "bref.openDownloadPage", "bref.resetBreaker"]
+    },
+    {
+      "id": "bref-local-snapshot-missing",
+      "area": "bref",
+      "title": "No local Baseball-Reference WAR snapshot imported",
+      "symptoms": [
+        "Baseball-Reference lookups depend on direct network requests that may return HTTP 403/429."
+      ],
+      "cause": "No official war_archive ZIP, TXT, or CSV file has been imported into the local store yet.",
+      "checks": [
+        "Inspect BRefLocalStore.status() for batter/pitcher snapshot presence."
+      ],
+      "fixes": [
+        "Open the official Baseball-Reference data page, download the latest WAR archive, and import it locally for fast offline bWAR."
+      ],
+      "confidence": "documented",
+      "codes": ["DA1002"],
+      "action_ids": ["bref.openDownloadPage", "bref.importLocalFile"]
+    },
+    {
+      "id": "bref-local-snapshot-stale",
+      "area": "bref",
+      "title": "Local Baseball-Reference snapshot is older than 7 days",
+      "symptoms": [
+        "bWAR values reflect an older import date during the active season."
+      ],
+      "cause": "The local snapshot file has not been refreshed in more than 7 days.",
+      "checks": [
+        "Compare BRefLocalStore imported_at timestamp against current UTC time."
+      ],
+      "fixes": [
+        "Download a fresh official WAR archive and import it to immediately refresh cached bWAR values."
+      ],
+      "confidence": "documented",
+      "codes": ["DA1003"],
+      "action_ids": ["bref.openDownloadPage", "bref.importLocalFile"]
+    },
+    {
+      "id": "provider-cache-empty",
+      "area": "cache",
+      "title": "Local sabermetric cache is currently empty",
+      "symptoms": [
+        "First player lookup after install or cache reset takes longer while fetching remote providers."
+      ],
+      "cause": "No cached player_stats rows are stored in SQLite yet.",
+      "checks": [
+        "Count rows in SQLite player_stats grouped by source."
+      ],
+      "fixes": [
+        "Normal for a fresh database. Open any player profile to populate the 30-day cache automatically."
+      ],
+      "confidence": "documented",
+      "codes": ["DA2001"],
+      "action_ids": []
+    },
+    {
+      "id": "sqlite-integrity-failed",
+      "area": "database",
+      "title": "SQLite database integrity check reported an error",
+      "symptoms": [
+        "Cached lookups fail with database errors or incomplete records."
+      ],
+      "cause": "PRAGMA quick_check did not return 'ok', which can happen after an abrupt disk interruption.",
+      "checks": [
+        "Run SQLite PRAGMA quick_check on the active database connection."
+      ],
+      "fixes": [
+        "Clear disposable caches and re-run Verify database. If the problem persists, export diagnostics and back up favorites before rebuilding the DB."
+      ],
+      "confidence": "verified",
+      "codes": ["DA3001"],
+      "action_ids": ["db.checkIntegrity", "cache.clearAll"]
+    },
+    {
+      "id": "required-dependency-missing",
+      "area": "runtime",
+      "title": "One or more runtime Python packages are missing",
+      "symptoms": [
+        "FanGraphs, Statcast, or Baseball-Reference HTML table parsing fails."
+      ],
+      "cause": "Required packages from requirements.txt (requests, aiohttp, pandas, pybaseball, lxml) are not installed in the active environment.",
+      "checks": [
+        "Check importlib.metadata.version() for required runtime packages."
+      ],
+      "fixes": [
+        "Run install.bat (or pip install -r requirements.txt) in the project virtual environment."
+      ],
+      "confidence": "verified",
+      "codes": ["DA4001"],
+      "action_ids": []
+    },
+    {
+      "id": "dev-identity-active",
+      "area": "runtime",
+      "title": "Isolated development identity (dev) is active",
+      "symptoms": [
+        "Settings, SQLite database, and caches are stored separately from the standard production profile."
+      ],
+      "cause": "DUGOUT_ATLAS_IDENTITY is set to dev/clone to protect standard user data during testing.",
+      "checks": [
+        "Read config.paths.app_identity()."
+      ],
+      "fixes": [
+        "Unset DUGOUT_ATLAS_IDENTITY (or launch run.bat) to return to the standard profile."
+      ],
+      "confidence": "verified",
+      "codes": ["DA4002"],
+      "action_ids": []
+    }
+  ]
+}

@@ -1,0 +1,74 @@
+{
+  "schemaVersion": 1,
+  "project": "Dugout Atlas",
+  "entries": [
+    {
+      "code": "DA1001",
+      "family": "bref",
+      "severity": "warning",
+      "meaning": "bref_network_circuit_breaker_open",
+      "references": [
+        "services/bref_service.py",
+        "services/bref_local_store.py"
+      ]
+    },
+    {
+      "code": "DA1002",
+      "family": "bref",
+      "severity": "info",
+      "meaning": "bref_local_snapshot_missing",
+      "references": [
+        "services/bref_local_store.py",
+        "services/bref_service.py"
+      ]
+    },
+    {
+      "code": "DA1003",
+      "family": "bref",
+      "severity": "info",
+      "meaning": "bref_local_snapshot_stale",
+      "references": [
+        "services/bref_local_store.py"
+      ]
+    },
+    {
+      "code": "DA2001",
+      "family": "cache",
+      "severity": "info",
+      "meaning": "provider_cache_empty",
+      "references": [
+        "services/settings_service.py",
+        "database/sqlite_manager.py"
+      ]
+    },
+    {
+      "code": "DA3001",
+      "family": "database",
+      "severity": "error",
+      "meaning": "sqlite_integrity_check_failed",
+      "references": [
+        "database/sqlite_manager.py"
+      ]
+    },
+    {
+      "code": "DA4001",
+      "family": "runtime",
+      "severity": "error",
+      "meaning": "required_dependency_missing",
+      "references": [
+        "services/settings_service.py",
+        "requirements.txt"
+      ]
+    },
+    {
+      "code": "DA4002",
+      "family": "runtime",
+      "severity": "info",
+      "meaning": "dev_identity_isolation_active",
+      "references": [
+        "config/paths.py",
+        "config/preferences.py"
+      ]
+    }
+  ]
+}

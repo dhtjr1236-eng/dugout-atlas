@@ -16,6 +16,7 @@ from config.preferences import read_preferences, save_preferences
 from config.settings import RUNTIME_ROOT
 from config.theme_tokens import tokens_for
 from services.settings_service import SOURCES, clear_cache, copy_data_location, diagnostics, export_diagnostics
+from ui.doctor_panel import DoctorPanel
 
 
 class SettingsDialog(QDialog):
@@ -128,14 +129,14 @@ class SettingsDialog(QDialog):
         layout.addLayout(row)
         layout.addStretch()
         tabs.addTab(self._page(data), tr('Data'))
-        diagnostic_page = QWidget()
-        diagnostic_layout = QVBoxLayout(diagnostic_page)
-        report = QPlainTextEdit()
-        report.setReadOnly(True)
-        report.setPlainText(json.dumps(diagnostics(controller.db, self.values), ensure_ascii=False, indent=2))
-        diagnostic_layout.addWidget(report)
-        diagnostic_layout.addWidget(self.export)
-        tabs.addTab(diagnostic_page, tr('Diagnostics'))
+        self.doctor_panel = DoctorPanel(
+            controller,
+            export_button=self.export,
+            on_status=lambda text: self.status.setText(text),
+            on_needs_refresh=lambda: setattr(self, 'needs_refresh', True),
+            parent=self,
+        )
+        tabs.addTab(self.doctor_panel, tr('Diagnostics'))
         self.status = QLabel('')
         self.status.setWordWrap(True)
         root.addWidget(self.status)
@@ -177,6 +178,8 @@ class SettingsDialog(QDialog):
     def _preview(self):
         self._swatches()
         self.window.theme_manager.set_appearance(self.theme.currentData(), self.accent.currentData())
+        if hasattr(self, 'doctor_panel'):
+            self.doctor_panel.refresh_report()
 
     @staticmethod
     def _spin(value, low, high):
@@ -189,6 +192,7 @@ class SettingsDialog(QDialog):
         busy = bool(self.controller._threads)
         for button in (self.choose, self.clear, self.export, self.reload):
             button.setEnabled(not busy)
+        self.doctor_panel.set_busy(busy)
         self.save_button.setEnabled(not self._save_blocked())
         self.choose.setEnabled(not busy and not is_frozen())
         if self._save_blocked():

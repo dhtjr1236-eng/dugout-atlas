@@ -37,6 +37,12 @@ def safe_join(root: Path, *parts: str) -> Path:
     return target
 
 
+def app_identity() -> str:
+    """Return active runtime identity ('prod' or isolated 'dev')."""
+    raw = os.environ.get("DUGOUT_ATLAS_IDENTITY", "").strip().lower()
+    return "dev" if raw in {"dev", "clone"} else "prod"
+
+
 def _user_root() -> Path:
     """Compute the default without import-time filesystem writes."""
     local = os.environ.get("LOCALAPPDATA", "").strip()
@@ -50,7 +56,8 @@ def _user_root() -> Path:
         base = Path(os.environ.get("XDG_DATA_HOME", "")).expanduser()
         if not base.is_absolute():
             base = Path.home() / ".local" / "share"
-    return base / "Dugout Atlas"
+    folder = "Dugout Atlas Dev" if app_identity() == "dev" else "Dugout Atlas"
+    return base / folder
 
 
 def runtime_root() -> Path:
@@ -62,7 +69,11 @@ def runtime_root() -> Path:
         root = Path(custom).expanduser()
         if root.is_absolute():
             return root
-    return _user_root() if is_frozen() else bundle_dir()
+    if is_frozen():
+        return _user_root()
+    if app_identity() == "dev":
+        return bundle_dir() / ".dev_runtime"
+    return bundle_dir()
 
 
 def ensure_directory(path: Path) -> Path:

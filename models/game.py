@@ -24,6 +24,10 @@ class GameSummary:
     inning: int | None = None
     inning_state: str = ""
     venue: str = ""
+    # From the schedule's linescore; None when the provider did not say.
+    outs: int | None = None
+    bases: int | None = None
+    game_type: str = "R"
 
     @property
     def matchup(self) -> str:
@@ -68,3 +72,7 @@ class GameDetail:
     home_errors: int | None = None
     linescore: list[dict[str, Any]] = field(default_factory=list)
     raw: dict[str, Any] = field(default_factory=dict)
+    # services.game_replay.GameTimeline, prepared off the GUI thread.
+    timeline: Any = None
+    # MLBAM ID → English name, for localized names still to be fetched.
+    names_pending: dict[int, str] = field(default_factory=dict)

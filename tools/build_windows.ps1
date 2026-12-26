@@ -1,6 +1,7 @@
 param(
     [switch]$Clean,
-    [string]$Python = "python"
+    [string]$Python = "python",
+    [string]$OutputRoot = ""
 )
 $ErrorActionPreference = "Stop"
 if ($env:OS -ne "Windows_NT") { throw "Build on Windows 11." }
@@ -32,8 +33,9 @@ try {
     # No --noconfirm: existing outputs must not be silently replaced.
     # Avoid unrelated DLLs from desktop tooling (Poppler, libheif, etc.) on PATH.
     $env:PATH = (Split-Path -Parent $Python) + ";$env:SystemRoot\System32;$env:SystemRoot"
-    $VersionedDist = Join-Path $Root "dist/v$Version"
-    $VersionedBuild = Join-Path $Root "build/v$Version"
+    $Output = if ($OutputRoot) { [IO.Path]::GetFullPath($OutputRoot) } else { $Root }
+    $VersionedDist = Join-Path $Output "dist/v$Version"
+    $VersionedBuild = Join-Path $Output "build/v$Version"
     & $Python -m PyInstaller --distpath $VersionedDist --workpath $VersionedBuild "$Root/tools/pyinstaller/DugoutAtlas.spec"
     $Result = $LASTEXITCODE
 } catch {

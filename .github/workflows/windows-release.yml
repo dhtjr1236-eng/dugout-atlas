@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
   push:
     branches: ['release/**']
-    tags: ['v2.1']
+    tags: ['v2.2']
 
 permissions:
   contents: read
@@ -51,6 +51,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           .\.qa\Scripts\python.exe -m pip install -r requirements-test.txt -c constraints-release.txt
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          .\.qa\Scripts\python.exe tools/installer/generate_assets.py 2.2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           .\.qa\Scripts\python.exe -m pytest -q
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           .\.qa\Scripts\python.exe -m pip install pip-audit
@@ -77,17 +79,17 @@ jobs:
       - name: Package the portable Windows app
         shell: pwsh
         run: |
-          Compress-Archive -Path 'dist/v2.1/DugoutAtlas' -DestinationPath 'release/DugoutAtlas-v2.1-Portable.zip'
-          $portable = (Get-FileHash 'release/DugoutAtlas-v2.1-Portable.zip' -Algorithm SHA256).Hash.ToLowerInvariant()
-          Add-Content 'release/DugoutAtlas-v2.1-SHA256SUMS.txt' -Encoding utf8 -Value "$portable  DugoutAtlas-v2.1-Portable.zip"
+          Compress-Archive -Path 'dist/v2.2/DugoutAtlas' -DestinationPath 'release/DugoutAtlas-v2.2-Portable.zip'
+          $portable = (Get-FileHash 'release/DugoutAtlas-v2.2-Portable.zip' -Algorithm SHA256).Hash.ToLowerInvariant()
+          Add-Content 'release/DugoutAtlas-v2.2-SHA256SUMS.txt' -Encoding utf8 -Value "$portable  DugoutAtlas-v2.2-Portable.zip"
       - uses: actions/upload-artifact@v4
         with:
-          name: dugout-atlas-windows-v2.1
+          name: dugout-atlas-windows-v2.2
           path: |
-            release/DugoutAtlas-v2.1-Setup.exe
-            release/DugoutAtlas-v2.1-Portable.zip
-            release/DugoutAtlas-v2.1-source.zip
-            release/DugoutAtlas-v2.1-SHA256SUMS.txt
+            release/DugoutAtlas-v2.2-Setup.exe
+            release/DugoutAtlas-v2.2-Portable.zip
+            release/DugoutAtlas-v2.2-source.zip
+            release/DugoutAtlas-v2.2-SHA256SUMS.txt
           if-no-files-found: error
           compression-level: 0
 
@@ -103,21 +105,21 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
-          name: dugout-atlas-windows-v2.1
+          name: dugout-atlas-windows-v2.2
           path: release
-      - name: Draft release with verified files for this commit
+      - name: Publish release with verified files for this commit
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          (cd release && sha256sum -c DugoutAtlas-v2.1-SHA256SUMS.txt)
-          if gh release view v2.1 >/dev/null 2>&1; then
+          (cd release && sha256sum -c DugoutAtlas-v2.2-SHA256SUMS.txt)
+          if gh release view v2.2 >/dev/null 2>&1; then
             echo 'Release already exists. Keeping the published installer.'
             exit 0
           fi
-          gh release create v2.1 \
-            release/DugoutAtlas-v2.1-Setup.exe \
-            release/DugoutAtlas-v2.1-Portable.zip \
-            release/DugoutAtlas-v2.1-source.zip \
-            release/DugoutAtlas-v2.1-SHA256SUMS.txt \
-            --verify-tag --draft --title "Dugout Atlas v2.1" \
-            --notes-file docs/PATCH_v2.1.md
+          gh release create v2.2 \
+            release/DugoutAtlas-v2.2-Setup.exe \
+            release/DugoutAtlas-v2.2-Portable.zip \
+            release/DugoutAtlas-v2.2-source.zip \
+            release/DugoutAtlas-v2.2-SHA256SUMS.txt \
+            --verify-tag --latest --title "Dugout Atlas v2.2" \
+            --notes-file docs/PATCH_v2.2.md

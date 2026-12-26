@@ -96,6 +96,7 @@ def extract_scoring_plays(detail: Any) -> list[dict[str, Any]]:
         rows.append(
             {
                 "inning": inning_text,
+                "at_bat": about.get("atBatIndex"),
                 "scorer_people": scorer_people,
                 "scorers": ", ".join(scorers) if scorers else "—",
                 "play": code,
@@ -147,6 +148,8 @@ def install_live_scoring_support() -> None:
             ]
             for col, value in enumerate(values):
                 item = self._person_item(tr(value), row['scorer_id']) if col == 1 else QTableWidgetItem(tr(value))
+                if col == 4:
+                    self.link_replay(item, row.get("at_bat"))
                 table.setItem(row_index, col, item)
         table.resizeColumnsToContents()
         if table.columnCount() >= 5:

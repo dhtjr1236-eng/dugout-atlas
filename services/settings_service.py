@@ -9,7 +9,7 @@ from datetime import UTC, datetime
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 
-from config.paths import player_override_path
+from config.paths import app_identity, player_override_path
 from config.settings import CACHE_DIR, DATA_DIR, RUNTIME_ROOT, SETTINGS
 
 from services.provider_cache import SOURCES, refresh
@@ -119,6 +119,7 @@ def diagnostics(db, preferences: dict) -> dict:
         )]
     return {
         'app': SETTINGS.app_name, 'version': SETTINGS.app_version,
+        'identity': app_identity(),
         'created_at': datetime.now(UTC).isoformat(),
         'os': platform.system(), 'os_release': platform.release(),
         'python': sys.version.split()[0], 'dependencies': dependencies,

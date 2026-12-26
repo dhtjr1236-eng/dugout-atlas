@@ -15,6 +15,7 @@ from database.sqlite_manager import SQLiteManager
 from models.game import GameDetail, GameSummary
 from services import provider_cache
 from services.bat_tracking_service import BatTrackingService
+from services.game_replay import build_timeline
 from services.league_service import LeagueService
 from services.mlb_api import MLBApiService
 from services.player_service import PlayerService
@@ -276,6 +277,8 @@ class AppController(QObject):
             else:
                 self.window.set_games(games)
                 self.window.set_busy(tr(f"{len(games)} games loaded"))
+            if not games:
+                self.load_latest_game_day(date_text)
 
         def failure(message: str) -> None:
             self.window.home_view.set_schedule_state("error", date_text)
@@ -287,6 +290,44 @@ class AppController(QObject):
                 self._default_error(message)
 
         self._run_latest("schedule", date_text, task, success, failure)
+
+    def load_latest_game_day(self, date_text: str) -> None:
+        """Offer the last completed games on a day without baseball."""
+        found = getattr(self, "_latest_days", None)
+        if found is None:
+            found = self._latest_days = {}
+
+        def success(latest) -> None:
+            if isinstance(latest, dict):
+                found[date_text] = latest
+                self.window.home_view.set_latest_day(latest, date_text)
+
+        if date_text in found:
+            success(found[date_text])
+            return
+        self._run_latest("latest-day", date_text, lambda: self.mlb.get_latest_game_day(date_text), success,
+                         lambda _message: LOGGER.warning("Could not look up the most recent game day"))
+
+    def load_strategy_batter(self, player_id: int, season: int) -> None:
+        """One MLB season line for the hitter placed in Strategy Lab."""
+        if player_id <= 0:
+            return
+        view = self.window.strategy_view
+        view.expect_batter(player_id)
+
+        async def task():
+            profile, line = await asyncio.gather(
+                self.mlb.get_player_profile(player_id),
+                self.mlb.get_player_season_stats(player_id, season, "hitting"))
+            return profile.full_name, line
+
+        def deliver(payload) -> None:
+            from services.player_name_localization import localized_player_name
+            name, line = payload
+            view.set_batter(player_id, localized_player_name(player_id, name, read_preferences()["language"]), season, line)
+
+        self._run_latest("strategy-batter", (player_id, season), task, deliver,
+                         lambda _message: deliver((f"MLB {player_id}", None)))
 
     def open_ranked_game(self, game_pk: int, date_text: str) -> None:
         day = QDate.fromString(date_text,"yyyy-MM-dd")
@@ -310,6 +351,11 @@ class AppController(QObject):
 
         async def task() -> GameDetail:
             detail = await self.mlb.get_live_game(game_pk)
+            try:
+                detail.timeline = build_timeline(detail.raw)
+            except (ArithmeticError, LookupError, TypeError, ValueError):
+                # A malformed play log must never hide the box score.
+                LOGGER.exception("Could not build the replay for game %s", game_pk)
             logos = await self.mlb.get_team_logos([detail.away.id, detail.home.id])
             away_path = logos.get(detail.away.id)
             home_path = logos.get(detail.home.id)
@@ -323,12 +369,29 @@ class AppController(QObject):
                 return
             self.window.set_game_detail(detail)
             self.window.set_busy(tr(f"Updated game {game_pk}"))
+            if detail.names_pending:
+                self._complete_game_names(detail)
 
         def failure(message: str) -> None:
             if self.selected_game_pk == game_pk and game_day == getattr(self, "_last_schedule_date", None):
                 self._default_error(message)
 
         self._run_latest("game", (game_day, game_pk), task, success, failure)
+
+    def _complete_game_names(self, detail: GameDetail) -> None:
+        """Fill in localized names behind a game that is already on screen."""
+        from services.player_name_localization import LOCALIZER, _apply_localized_game_detail, complete_game_names
+
+        def success(changed: bool) -> None:
+            shown = self.window.game_detail
+            # A poll may have replaced the detail meanwhile; name what is shown.
+            if changed and shown is not None and shown.game_pk == detail.game_pk == self.selected_game_pk:
+                _apply_localized_game_detail(shown, LOCALIZER.language())
+                self.window.set_game_detail(shown)
+                self.window.replay_view.refresh_presentation()
+
+        self._run_latest("game-names", detail.game_pk, lambda: complete_game_names(detail), success,
+                         lambda _message: LOGGER.warning("Could not complete the player names"))
 
     def refresh_live(self) -> None:
         qdate = self.window.date_edit.date().toString("yyyy-MM-dd")

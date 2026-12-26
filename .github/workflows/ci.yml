@@ -37,6 +37,10 @@ jobs:
         run: bandit -r config services controllers ui database cache main.py -ll -q
       - name: Compile Python sources
         run: python -m compileall -q .
+      - name: Generate installer icon
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: python tools/installer/generate_assets.py 2.2
       - name: Run tests
         env:
           QT_QPA_PLATFORM: offscreen

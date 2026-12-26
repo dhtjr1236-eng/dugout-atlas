@@ -1,6 +1,6 @@
 """Short, interruptible UI feedback. Never delays or synthesizes input actions."""
 from PyQt6.QtCore import QEvent, QEasingCurve, QPropertyAnimation, QRectF, Qt, QVariantAnimation
-from PyQt6.QtGui import QColor, QPainter, QPainterPath
+from PyQt6.QtGui import QColor, QLinearGradient, QPainter, QPainterPath, QPixmap
 from PyQt6.QtCore import QObject
 from PyQt6.QtWidgets import QApplication, QPushButton, QToolButton, QScrollArea, QTabBar, QTabWidget, QWidget
 from config.preferences import read_preferences
@@ -146,6 +146,147 @@ class TabIndicator(_Overlay):
         painter.drawRoundedRect(QRectF(rect.left()+10,rect.bottom()-3, max(0.,rect.width()-20),3), 1.5, 1.5)
 
 
+def smear(pixmap: QPixmap, length: float) -> QPixmap:
+    """Horizontal motion blur by resampling: cheap enough to prepare on a click."""
+    if pixmap.isNull() or length < 2:
+        return pixmap
+    ratio = pixmap.devicePixelRatio()
+    narrow = max(8, round(pixmap.width() / max(1., length * ratio / 2)))
+    smooth = Qt.TransformationMode.SmoothTransformation
+    ignore = Qt.AspectRatioMode.IgnoreAspectRatio
+    blurred = pixmap.scaled(narrow, pixmap.height(), ignore, smooth).scaled(
+        pixmap.width(), pixmap.height(), ignore, smooth)
+    blurred.setDevicePixelRatio(ratio)
+    return blurred
+
+
+class PageSweep(QWidget):
+    """Carry one page into the next in the direction of travel.
+
+    Only pictures move. The new page is already in place and accepts input
+    beneath this overlay, and any further navigation replaces the sweep.
+    """
+    DURATION = 260
+    TRAVEL = 150
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        # Opaque, so Qt does not repaint the busy page beneath on every frame.
+        self.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent)
+        self.hide()
+        self.setObjectName('_motion_page_sweep')
+        self.animation = QVariantAnimation(self)
+        self.animation.setDuration(self.DURATION)
+        self.animation.setStartValue(0.)
+        self.animation.setEndValue(1.)
+        self.animation.valueChanged.connect(self._frame)
+        self.animation.finished.connect(self.stop)
+        self._pages = ()
+        self.direction = 1
+
+    def _frame(self, _value) -> None:
+        self.update()
+
+    def hideEvent(self, event):
+        # Closing the window mid-sweep must not leave a clock running into it.
+        self.animation.stop()
+        self._pages = ()
+        super().hideEvent(event)
+
+    def start(self, old: QPixmap, new: QPixmap, direction: int) -> None:
+        self.animation.stop()
+        self.direction = 1 if direction >= 0 else -1
+        self._pages = (old, smear(old, 34), new, smear(new, 34))
+        self._canvas = QColor(tokens_for(active_theme())['--color-bg'])
+        self.show()
+        self.raise_()
+        self.animation.start()
+
+    def stop(self) -> None:
+        self.animation.stop()
+        self._pages = ()
+        self.hide()
+
+    def paintEvent(self, event):
+        if not self._pages:
+            return
+        progress = float(self.animation.currentValue() or 0.)
+        eased = 1 - (1 - progress) ** 3
+        speed = (1 - progress) ** 2         # Derivative of the ease, 1 → 0.
+        painter = QPainter(self)
+        painter.fillRect(self.rect(), self._canvas)
+        old, old_blur, new, new_blur = self._pages
+        leaving = max(0., 1 - progress * 2.6)
+        if leaving:
+            x = -self.direction * self.TRAVEL * eased
+            painter.setOpacity(leaving)
+            painter.drawPixmap(round(x), 0, old)
+            painter.setOpacity(leaving * min(1., progress * 6))
+            painter.drawPixmap(round(x), 0, old_blur)
+        x = self.direction * self.TRAVEL * (1 - eased)
+        arriving = min(1., progress * 2.6)
+        painter.setOpacity(arriving)
+        painter.drawPixmap(round(x), 0, new)
+        painter.setOpacity(arriving * speed)
+        painter.drawPixmap(round(x), 0, new_blur)
+
+
+class ScoreFlash(_Overlay):
+    """One light streak across a card whose score just changed."""
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.setObjectName('_motion_score_flash')
+        self.animation = QVariantAnimation(self)
+        self.animation.setDuration(620)
+        self.animation.setStartValue(0.)
+        self.animation.setEndValue(1.)
+        self.animation.setEasingCurve(QEasingCurve.Type.InOutCubic)
+        self.animation.valueChanged.connect(self._frame)
+        self.animation.finished.connect(self.hide)
+
+    def _frame(self, _value) -> None:
+        self.update()
+
+    def hideEvent(self, event):
+        self.animation.stop()
+        super().hideEvent(event)
+
+    def run(self) -> None:
+        self.animation.stop()
+        self.setGeometry(self.parentWidget().rect())
+        self.show()
+        self.raise_()
+        self.animation.start()
+
+    def paintEvent(self, event):
+        progress = float(self.animation.currentValue() or 0.)
+        width = self.width() * .45
+        left = -width + (self.width() + width) * progress
+        glow = QColor(tokens_for(active_theme())['--color-primary'])
+        clear = QColor(glow)
+        clear.setAlpha(0)
+        glow.setAlpha(round(95 * (1 - progress * .5)))
+        streak = QLinearGradient(left, 0, left + width, 0)
+        streak.setColorAt(0, clear)          # Long tail behind, sharp front.
+        streak.setColorAt(.86, glow)
+        streak.setColorAt(1, clear)
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        path = QPainterPath()
+        path.addRoundedRect(QRectF(self.rect()).adjusted(1, 1, -1, -1), 7, 7)
+        painter.fillPath(path, streak)
+
+
+def flash_score(card: QWidget) -> None:
+    """Mark a real change of score. Reduced motion keeps the new number only."""
+    if reduced_motion() or not card.isVisible():
+        return
+    overlay = card.findChild(ScoreFlash, '_motion_score_flash', Qt.FindChildOption.FindDirectChildrenOnly)
+    (overlay or ScoreFlash(card)).run()
+
+
 class MotionManager(QObject):
     def __init__(self, app):
         super().__init__(app)
@@ -176,6 +317,11 @@ class MotionManager(QObject):
                     widget._frame(0.)
                 elif isinstance(widget, TabIndicator):
                     widget.move_to_selection(widget.parentWidget().currentIndex())
+                elif isinstance(widget, PageSweep):
+                    widget.stop()
+                elif isinstance(widget, ScoreFlash):
+                    widget.animation.stop()
+                    widget.hide()
                 animation = getattr(widget, '_smooth_scroll', None)
                 if animation is not None:
                     animation.stop()

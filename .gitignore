@@ -39,4 +39,5 @@ __pycache__/
 /tools/vendor/
 /tools/installer/assets/*.bmp
 /tools/installer/assets/*.ico
+!/tools/installer/assets/app.ico
 /tools/installer/installer/product.inc

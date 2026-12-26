@@ -42,6 +42,8 @@ def main() -> int:
     theme_manager = ThemeManager(app, theme_template)
     db = SQLiteManager()
     window = MainWindow()
+    from ui.gui_gc import GuiGarbageCollector
+    collector = GuiGarbageCollector(app, lambda: window.replay_view.stage.playing)
     def refresh_theme_dependent_content() -> None:
         player_view = window.player_view
         bundle = player_view.current_bundle
@@ -71,6 +73,7 @@ def main() -> int:
     from workers.qt_worker import TaskThread
     for worker in window.findChildren(TaskThread):
         worker.wait()
+    collector.stop()
     # Keep QApplication alive while SIP releases widgets. A global event filter
     # must not inspect partly destroyed Qt wrappers during interpreter shutdown.
     app.removeEventFilter(app.motion_manager)

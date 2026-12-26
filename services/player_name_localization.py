@@ -127,6 +127,8 @@ class PlayerNameLocalizer:
         self._override_lock = threading.Lock()
         self._cache_version = self._saved_version = 0
         self._pairs_by_language = {}
+        # Pages MLB answered without a localized name: do not ask again this session.
+        self._no_page: set[tuple[int, str]] = set()
         self._override_path = (Path(override_path) if override_path is not None else
                                player_override_path(RUNTIME_ROOT))
         self._override_signature = object()
@@ -310,28 +312,39 @@ class PlayerNameLocalizer:
                 return None, url
             name = extract_mlb_locale_player_name(page, language)
             url = final_url
-        except HttpError:
+        except HttpError as error:
+            if error.status in (404, 410):
+                self._no_page.add((player_id, language))
             return None, url
         name=self._sanitize_cached_display_name(name)
         if not name or _norm(name)==_norm(english_name) or language == "ko" and not _contains_hangul(name):
             return None,url
         return name,url
 
-    def ensure_official_names(self, player_id: int, english_name: str, *, languages: tuple[str,...] | None = None) -> None:
-        self._refresh_override()
-        seed=self.seed_entry(english_name)
-        original = self.cache.get(str(player_id), {})
+    def missing_languages(self, player_id: int, english_name: str,
+                          languages: tuple[str, ...] | None = None) -> list[str]:
+        """Languages for which an official name still has to be requested."""
+        seed = self.seed_entry(english_name)
         curated = self._verified_players.get(player_id, {})
-        current = dict(original)
-        wanted=languages or ("ko","ja")
-        changed=False
-        for language in wanted:
-            if language not in {"ko","ja"} or language in (seed.get("locked_locales") or []):
+        current = self.cache.get(str(player_id), {})
+        found = []
+        for language in languages or ("ko", "ja"):
+            if (language not in {"ko", "ja"} or language in (seed.get("locked_locales") or [])
+                    or (player_id, language) in self._no_page):
                 continue
             provisional = (language == "ko"
                            and current.get("ko_source") == "derived-from-mlb-japan-katakana")
             if curated.get(language) or seed.get(language) or (current.get(language) and not provisional):
                 continue
+            found.append(language)
+        return found
+
+    def ensure_official_names(self, player_id: int, english_name: str, *, languages: tuple[str,...] | None = None) -> None:
+        self._refresh_override()
+        original = self.cache.get(str(player_id), {})
+        current = dict(original)
+        changed=False
+        for language in self.missing_languages(player_id, english_name, languages):
             name,url=self._fetch_locale_name(player_id,english_name,language)
             if name:
                 current[language]=name; current[f"{language}_source"]=url; changed=True
@@ -444,14 +457,43 @@ def _replace_widget_tree(root: Any) -> None:
                         localize(item.text(), item.setText)
 
 
-def _apply_localized_game_detail(detail: Any, language: str) -> None:
-    people=(
+def _game_people(detail: Any) -> list[Any]:
+    people = (
         getattr(detail,"batter",None), getattr(detail,"pitcher",None),
         *getattr(detail,"away_lineup",[]), *getattr(detail,"home_lineup",[]),
         *getattr(detail,"away_pitchers",[]), *getattr(detail,"home_pitchers",[]),
     )
-    for person in people:
-        if person is None: continue
+    return [person for person in people if person is not None]
+
+
+def _named_people(detail: Any) -> dict[int, str]:
+    """Everyone the game pages name, including pinch hitters outside the lineup."""
+    found = {int(person.id): str(person.name) for person in _game_people(detail)
+             if getattr(person, "id", 0) and getattr(person, "name", "")}
+    plays = ((detail.raw or {}).get("liveData") or {}).get("plays") or {}
+    for play in plays.get("allPlays") or ():
+        for role in ("batter", "pitcher"):
+            person = (play.get("matchup") or {}).get(role) or {}
+            if type(person.get("id")) is int and person.get("fullName"):
+                found.setdefault(person["id"], person["fullName"])
+    return found
+
+
+async def complete_game_names(detail: Any) -> bool:
+    """Fetch the names a shown game still lacks; True when any label changes."""
+    pending, detail.names_pending = detail.names_pending, {}
+    language = LOCALIZER.language()
+    if not pending or language not in {"ko", "ja"}:
+        return False
+    wanted = ("ko", "ja") if language == "ko" else ("ja",)
+    before = [localized_player_name(pid, name, language) for pid, name in pending.items()]
+    await asyncio.gather(*(asyncio.to_thread(LOCALIZER.ensure_official_names, pid, name, languages=wanted)
+                           for pid, name in pending.items()), return_exceptions=True)
+    return before != [localized_player_name(pid, name, language) for pid, name in pending.items()]
+
+
+def _apply_localized_game_detail(detail: Any, language: str) -> None:
+    for person in _game_people(detail):
         try: pid=int(person.id)
         except (AttributeError,TypeError,ValueError): continue
         person.name=localized_player_name(pid,str(person.name),language)
@@ -487,12 +529,11 @@ def install_player_name_localization() -> None:
         detail=await original_live_game(self,game_pk)
         language=LOCALIZER.language()
         if language in {"ko","ja"}:
-            people={}
-            for person in (detail.batter,detail.pitcher,*detail.away_lineup,*detail.home_lineup,*detail.away_pitchers,*detail.home_pitchers):
-                if person is not None and getattr(person,"id",0) and getattr(person,"name",""):
-                    people[int(person.id)]=str(person.name)
             wanted=("ko","ja") if language=="ko" else ("ja",)
-            await asyncio.gather(*(asyncio.to_thread(LOCALIZER.ensure_official_names,pid,name,languages=wanted) for pid,name in people.items()),return_exceptions=True)
+            # Never hold the score back for names. The controller completes them.
+            detail.names_pending = {
+                pid: name for pid, name in _named_people(detail).items()
+                if LOCALIZER.missing_languages(pid, name, wanted)}
             _apply_localized_game_detail(detail,language)
         return detail
 

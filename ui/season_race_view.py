@@ -7,7 +7,7 @@ from html import escape
 from pathlib import Path
 from types import SimpleNamespace
 
-from PyQt6.QtCore import QDate, QTimer, Qt, pyqtSignal
+from PyQt6.QtCore import QDate, QRectF, QTimer, Qt, pyqtSignal
 from PyQt6.QtWidgets import (
     QCheckBox, QComboBox, QDateEdit, QFileDialog, QHBoxLayout, QLabel, QMessageBox,
     QPushButton, QSlider, QVBoxLayout, QWidget, QFrame, QGridLayout, QDoubleSpinBox, QProgressBar,
@@ -31,10 +31,13 @@ from services.ops_race import OpsRaceService, OpsResult
 from services.race_presentation import period_extrema, validate_limits
 from services.race_animation import RaceSnapshot, AnimationOptions, export_animation
 from ui.race_export_dialog import RaceExportDialog
+from ui.motion import reduced_motion
+from ui.race_motion import Entrant, RaceIntro, RaceTrack, Runner, leader, marker_sprite
 
 NOTICE = 'FanGraphs currently returned fWAR for regular-season start through the selected date; not a historical snapshot.'
 LINK_NOTICE = 'Lines only connect samples. Markers and values represent successful FanGraphs range requests only.'
 RANGE_NOTICE = 'Custom-range fielding components may use period-based processing; range WAR need not add up to final season WAR.'
+MOTION_NOTICE = 'During playback runners glide between samples; the numbers shown are always real samples.'
 DEMO_NAMES = ('Demo A', 'Demo B')
 
 
@@ -190,6 +193,13 @@ class SeasonRaceView(QWidget):
         self.timer = QTimer(self); self.timer.setInterval(700); self.timer.timeout.connect(self._advance)
         self.effect_timer = QTimer(self); self.effect_timer.setSingleShot(True); self.effect_timer.setInterval(650)
         self.effect_timer.timeout.connect(self._clear_effect)
+        self.track = RaceTrack(self.canvas)
+        self.track.arrived.connect(self._arrived)
+        self.canvas.mpl_connect('resize_event', self._canvas_resized)
+        self.intro = RaceIntro(self)
+        self._moving = []           # Artists the track paints instead of the chart.
+        self._scene_key = None
+        self._introduced = None
         self.play.clicked.connect(self.toggle_play); self.restart.clicked.connect(self.reset)
         self.speed.currentIndexChanged.connect(lambda: self.timer.setInterval(round(700/self.speed.currentData())))
         self.effects.toggled.connect(self._effects_changed)
@@ -223,6 +233,142 @@ class SeasonRaceView(QWidget):
             box.setCurrentIndex(1 if i < len(self.players) and self.players[i].role == 'pit' else 0)
             box.blockSignals(False)
         self.mode = 'Ready'; self._buttons(); self._marker_changed()
+        if self.isVisible() and self._matchup() != self._introduced:
+            self._play_intro()
+
+    # ── Motion ──────────────────────────────────────────────────────────────
+    def _moves(self) -> bool:
+        return self.isVisible() and not self.effects.isChecked() and not reduced_motion()
+
+    def _canvas_resized(self, _event) -> None:
+        self.track.refit()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.intro.refit()
+
+    def _names(self) -> list[str]:
+        return list(DEMO_NAMES) if self._demo else [localized_player_name(p.mlbam_id, p.name) for p in self.players]
+
+    def _matchup(self):
+        return self.season, self._demo, tuple(p.mlbam_id for p in self.players)
+
+    def _sprite(self, i, name, colour, dpi):
+        pid = self.players[i].mlbam_id if not self._demo and i < len(self.players) else -(i+1)
+        return marker_sprite(self.renderer, pid, name, colour, self.marker_mode.currentData(), dpi)
+
+    def _play_intro(self, brief=None) -> None:
+        """Full line-up for a new matchup, a quick curtain when returning to it."""
+        if not self._moves():
+            return
+        key = self._matchup()
+        brief = key == self._introduced if brief is None else brief
+        self._introduced = key
+        palette = race_palette(active_theme(), active_accent())
+        roles = [box.currentText() for box in self.role_boxes]
+        entrants = [Entrant(chr(65+i), name, tr('Fictional demo') if self._demo else roles[i], palette[i],
+                            self._sprite(i, name, palette[i], 300))
+                    for i, name in enumerate(self._names()[:3])]
+        metric = 'fWAR' if self._demo or self.metric.currentData() != 'ops' else 'OPS'
+        self.intro.play(f"{tr('Season Race')} {self.season}",
+                        metric if not self._demo else f"{metric} · {tr('Fictional demo')}", entrants, brief=brief)
+
+    def _scene(self):
+        """Everything the still behind the runners depends on."""
+        return (self.canvas.size(), self.canvas.devicePixelRatioF(), active_theme(), active_accent(), id(self.axis),
+                self.marker_mode.currentData(), self.metric.currentData(), tuple(len(p) for p in self.points),
+                tuple(self._names()), self.manual_axis.isChecked(), self.axis_min.value(), self.axis_max.value())
+
+    def _prepare_track(self) -> bool:
+        """Photograph the chart without its moving artists and lay the track on it."""
+        if not self.figure.axes or not self.axis or not self.axis.dates or not any(self.points):
+            return False
+        axes = self.figure.axes[0]
+        for artist in self._moving:
+            artist.set_visible(False)
+        self.canvas.draw()
+        ratio = self.canvas.devicePixelRatioF()
+        area = axes.get_window_extent()
+        box = QRectF(area.x0 / ratio, self.canvas.height() - area.y1 / ratio, area.width / ratio, area.height / ratio)
+        self.track.hide()
+        backdrop = self.canvas.grab()
+        for artist in self._moving:
+            artist.set_visible(True)
+        is_ops = self.metric.currentData() == 'ops' and not self._demo
+        dates = {d: i for i, d in enumerate(self.axis.dates)}
+        palette, names, runners = race_palette(active_theme(), active_accent()), self._names(), []
+        for i, points in enumerate(self.points):
+            real = sorted((p for p in points.values() if p.day in dates), key=lambda p: p.day)
+            if not real:
+                continue
+            name = names[i] if i < len(names) else chr(65+i)
+            sprite = self._sprite(i, name, palette[i], self.figure.dpi)
+            sprite.setDevicePixelRatio(ratio)
+            best = None if is_ops else peak(points)
+            runners.append(Runner(chr(65+i), name, palette[i], [(dates[p.day], p.value) for p in real],
+                                  [f'{p.value:.3f}' if is_ops else repr(p.value) for p in real], sprite,
+                                  (32 - 32*i) * self.figure.dpi / 72 / ratio if is_ops else 0.,
+                                  real.index(best) if best in real else -1))
+        self.track.set_scene(backdrop, box, axes.get_xlim(), axes.get_ylim(), runners, tr('Lead change'))
+        self._scene_key = self._scene()
+        return True
+
+    def _glide(self) -> bool:
+        """Run toward the slider instead of redrawing; False means draw normally."""
+        value = self.slider.value()
+        if self.track.running and self.track._finale is None and self.track.target == value and self._scene_key == self._scene():
+            return True
+        if not self.timer.isActive() or not self._moves() or not self.axis or not self.axis.dates:
+            return False
+        live = self.track.running and self.track._finale is None and self._scene_key == self._scene()
+        if not live:
+            if not self._prepare_track():
+                return False
+            self.track.place(max(0, value - 1))
+        elif not 0 < value - self.track.position <= 2.5:
+            self.track.place(max(0, value - 1))     # The user dragged the slider.
+        self.track.glide(value, self.timer.interval() / 1000)
+        return True
+
+    def _settle(self) -> None:
+        """Give the picture back to the chart without a blank frame between."""
+        if self.track.isHidden():
+            return
+        running = self.track._finale is None
+        self.track._timer.stop()
+        self.track.target = -1
+        if running:
+            self._draw(); self.canvas.draw()
+        self.track.stop()
+
+    def _arrived(self) -> None:
+        if self.timer.isActive() and not self.track.isHidden():
+            return                                  # The next step keeps it running.
+        won = self.track.celebrate and self.slider.value() == self.slider.maximum() and not self.track.isHidden()
+        self.track.target = -1
+        self._draw()
+        if self.track.running:
+            return                                  # Still playing: relaid after a resize.
+        self.canvas.draw()
+        if won and self._moves():
+            self._celebrate()
+
+    def _celebrate(self) -> None:
+        runners = self.track.runners
+        first = leader(runners, self.slider.maximum())
+        if first is None:
+            return                                  # Level or incomparable: no winner is claimed.
+        ahead = runners[first]
+        self.track.finish(self.canvas.grab(), f"{tr('Final lead')} · {self.figure.axes[0].get_ylabel()} {ahead.texts[-1]}",
+                          ahead.name, ahead.colour)
+
+    def _reveal(self) -> None:
+        """Freshly loaded lines race from the first day to the selected one."""
+        end = self.slider.value()
+        if end < 1 or not self._moves() or not self._prepare_track():
+            return
+        self.track.place(0)
+        self.track.glide(end, 1.5, celebrate=False)
 
     def _role_changed(self):
         self._ops_result = None
@@ -308,6 +454,7 @@ class SeasonRaceView(QWidget):
         self.resolved = list(result.players)
         self._resample_ops()
         self._buttons()
+        self._reveal()
 
     def _resample_ops(self, *_args) -> None:
         """Change displayed OPS endpoints without a worker or another API call."""
@@ -444,6 +591,7 @@ class SeasonRaceView(QWidget):
     def _loaded(self, mode):
         self.mode = mode
         self.slider.setValue(0); self._draw()
+        self._play_intro(brief=True)
 
     def _progress(self, message):
         if message['kind'] == 'ops_status':
@@ -469,6 +617,7 @@ class SeasonRaceView(QWidget):
         if self._export_dialog is not None: self._export_dialog.reject()
         self.timer.stop(); self.effect_timer.stop(); self._sparkles.clear()
         self.play.setText(tr('Play'))
+        self.track.stop()
         if self._workers: self.mode = 'Cancelled'
         if hasattr(self, 'status'): self._draw()
 
@@ -496,14 +645,16 @@ class SeasonRaceView(QWidget):
         self._launch(work, done); self.mode = 'Loading…'; self._draw()
 
     def toggle_play(self):
-        if self.timer.isActive(): self.timer.stop()
+        if self.timer.isActive(): self.timer.stop(); self._settle()
         elif self.axis and self.axis.dates:
             if self.slider.value() == self.slider.maximum(): self.reset()
+            self.intro.stop(); self.track.stop()
             self.timer.start()
         self.play.setText(tr('Pause' if self.timer.isActive() else 'Play'))
 
     def reset(self):
         self.timer.stop(); self.effect_timer.stop(); self._seen.clear(); self._sparkles.clear()
+        self.track.stop()
         self.slider.setValue(0); self._date_changed(0)
         self.play.setText(tr('Play'))
 
@@ -522,17 +673,62 @@ class SeasonRaceView(QWidget):
                 p = peak(points)
                 if p and p.day == day and i not in self._seen:
                     self._seen.add(i)
-                    if not self.effects.isChecked(): self._sparkles.add(i)
+                    if not self.effects.isChecked() and not (self.timer.isActive() and self._moves()): self._sparkles.add(i)
             if self._sparkles: self.effect_timer.start()
         self._draw()
 
     def _effects_changed(self):
+        if self.effects.isChecked():
+            self.intro.stop(); self.track.stop()
         self.effect_timer.stop(); self._sparkles.clear(); self._draw()
 
     def _clear_effect(self):
         self._sparkles.clear(); self._draw()
 
+    def _draw_series(self, ax, i, points, valid, day, name, date_index, limits, palette, colors, is_ops):
+        """One player's chart lines. Returns the artists that move during playback."""
+        moving = []
+        xs = list(range(len(self.axis.dates)))
+        ys = [points[d].value if d in points else float('nan') for d in self.axis.dates]
+        ax.plot(xs, ys, linestyle='--', color=palette[i], alpha=.35, linewidth=1)
+        previous = [p for p in valid if p.day <= day]
+        if previous:
+            stop = date_index[previous[-1].day] + 1
+            if any(date_index[b.day] - date_index[a.day] > 1 for a, b in zip(previous, previous[1:])):
+                moving += ax.plot([date_index[p.day] for p in previous], [p.value for p in previous],
+                                  color=palette[i], linewidth=1.6, alpha=.6, label='_race_link')
+            if glow_enabled():
+                moving += ax.plot(xs[:stop], ys[:stop], color=palette[i], linewidth=7, alpha=.18,
+                        solid_capstyle='round', label='_race_glow')
+            moving += ax.plot(xs[:stop], ys[:stop],
+                    color=palette[i], marker=('o', 's', '^')[i], markersize=3, label=name)
+            # Holding the last real marker is a visual connection only.
+            last = previous[-1]; x = date_index[last.day]
+            marker_offset = (32 - 32*i) if is_ops else 0
+            clipped = limits is not None and not limits[0] <= last.value <= limits[1]
+            if clipped:
+                edge = min(limits[1], max(limits[0], last.value))
+                moving.append(ax.scatter([x], [edge], marker='^' if last.value > limits[1] else 'v',
+                           color=palette[i], s=90, clip_on=False, zorder=8))
+                moving.append(ax.annotate(f'{chr(65+i)} {last.value:.3f} · ' + tr('Outside axis'),
+                            (x, edge), xytext=(-8, -14 if last.value > limits[1] else 14),
+                            textcoords='offset points', ha='right', color=palette[i], fontsize=8))
+            else:
+                moving.append(ax.add_artist(AnnotationBbox(self.renderer.marker(self.players[i].mlbam_id if not self._demo and i < len(self.players) else -(i+1), name, palette[i], self.marker_mode.currentData()),
+                (x, last.value), xybox=(0, marker_offset), boxcoords='offset points',
+                arrowprops={'arrowstyle': '-', 'color': palette[i]} if is_ops else None,
+                frameon=False)))
+            if i in self._sparkles and not self.effects.isChecked():
+                moving.append(ax.scatter([x], [last.value], marker='*', s=1900, color='#FFD166', alpha=.4, zorder=2))
+            if not is_ops and drawdown(points, day) and not self.effects.isChecked():
+                moving.append(ax.scatter([date_index[day]], [points[day].value], s=2300, color=colors['muted'], alpha=.15, zorder=1))
+        return moving
+
     def _draw(self):
+        """Labels always; the chart only when the track is not covering it."""
+        gliding = self._glide()
+        if not gliding:
+            self.track.stop()
         if self._counts:
             total, hits, done, new = self._counts
             self._progress_text = f"{tr('Requests')}: {total} · {tr('Cache hits')}: {hits} · {done} / {new} · {tr('Minimum wait (seconds)')}: {self._estimated_seconds:g}"
@@ -549,12 +745,13 @@ class SeasonRaceView(QWidget):
             (f': {pair[0].value:.3f} ({pair[0].day}) / {pair[1].value:.3f} ({pair[1].day})' if pair else ': —')
             for i, pair in enumerate(self._period_peaks)))
         colors = chart_colors()
-        self.figure.clear(); ax = self.figure.add_subplot(111)
-        self.figure.set_facecolor(colors['figure']); ax.set_facecolor(colors['axes'])
-        ax.tick_params(colors=colors['text']); ax.yaxis.label.set_color(colors['text'])
-        for spine in ax.spines.values(): spine.set_color(colors['border'])
-        ax.grid(alpha=.45, color=colors['border']); ax.set_ylabel(metric)
-        self._hover_targets = []
+        if not gliding:
+            self.figure.clear(); ax = self.figure.add_subplot(111)
+            self.figure.set_facecolor(colors['figure']); ax.set_facecolor(colors['axes'])
+            ax.tick_params(colors=colors['text']); ax.yaxis.label.set_color(colors['text'])
+            for spine in ax.spines.values(): spine.set_color(colors['border'])
+            ax.grid(alpha=.45, color=colors['border']); ax.set_ylabel(metric)
+            self._hover_targets = []; self._moving = []
         names = [localized_player_name(p.mlbam_id, p.name) for p in self.players] if not self._demo else DEMO_NAMES
         self.heading.setText(f"{tr('Season Race')} · {self.season} · " + ' / '.join(names))
         self.status.setText(f"{tr('Fictional demo') if self._demo else ('MLB Stats API · OPS · ' + tr('Regular season') if is_ops else 'FanGraphs · fWAR')} · {tr(self.mode)}\n{self._progress_text}" + (f'\n{tr(self._last_error)}' if self._last_error else ''))
@@ -574,37 +771,8 @@ class SeasonRaceView(QWidget):
             for i, points in enumerate(self.points):
                 name = names[i] if i < len(names) else chr(65+i)
                 valid = sorted((p for p in points.values() if p.day in date_index), key=lambda p:p.day)
-                xs = list(range(len(self.axis.dates)))
-                ys = [points[d].value if d in points else float('nan') for d in self.axis.dates]
-                ax.plot(xs, ys, linestyle='--', color=palette[i], alpha=.35, linewidth=1)
-                previous = [p for p in valid if p.day <= day]
-                if previous:
-                    stop = date_index[previous[-1].day] + 1
-                    if glow_enabled():
-                        ax.plot(xs[:stop], ys[:stop], color=palette[i], linewidth=7, alpha=.18,
-                                solid_capstyle='round', label='_race_glow')
-                    ax.plot(xs[:stop], ys[:stop],
-                            color=palette[i], marker=('o', 's', '^')[i], markersize=3, label=name)
-                    # Holding the last real marker is a visual connection only.
-                    last = previous[-1]; x = date_index[last.day]
-                    marker_offset = (32 - 32*i) if is_ops else 0
-                    clipped = limits is not None and not limits[0] <= last.value <= limits[1]
-                    if clipped:
-                        edge = min(limits[1], max(limits[0], last.value))
-                        ax.scatter([x], [edge], marker='^' if last.value > limits[1] else 'v',
-                                   color=palette[i], s=90, clip_on=False, zorder=8)
-                        ax.annotate(f'{chr(65+i)} {last.value:.3f} · ' + tr('Outside axis'),
-                                    (x, edge), xytext=(-8, -14 if last.value > limits[1] else 14),
-                                    textcoords='offset points', ha='right', color=palette[i], fontsize=8)
-                    else:
-                        ax.add_artist(AnnotationBbox(self.renderer.marker(self.players[i].mlbam_id if not self._demo and i < len(self.players) else -(i+1), name, palette[i], self.marker_mode.currentData()),
-                        (x, last.value), xybox=(0, marker_offset), boxcoords='offset points',
-                        arrowprops={'arrowstyle': '-', 'color': palette[i]} if is_ops else None,
-                        frameon=False))
-                    if i in self._sparkles and not self.effects.isChecked():
-                        ax.scatter([x], [last.value], marker='*', s=1900, color='#FFD166', alpha=.4, zorder=2)
-                    if not is_ops and drawdown(points, day) and not self.effects.isChecked():
-                        ax.scatter([index], [points[day].value], s=2300, color=colors['muted'], alpha=.15, zorder=1)
+                if not gliding:
+                    self._moving += self._draw_series(ax, i, points, valid, day, name, date_index, limits, palette, colors, is_ops)
                 current = points.get(day)
                 shown = (f'{current.value:.3f}' if is_ops else repr(current.value)) if current else tr('No sampled point')
                 values.append(f'{chr(65+i)}: {shown}')
@@ -614,12 +782,12 @@ class SeasonRaceView(QWidget):
                         f'<span style="font-size:22pt;font-weight:700;color:{palette[i]}">{shown}</span>  OPS' +
                         (f' · {current.pa} PA<br/>OBP {current.obp:.3f} + SLG {current.slg:.3f}<br/>' +
                          escape(tr('Last game')) + f': {current.last_game}' if current else ''))
-                    if current and (limits is None or limits[0] <= current.value <= limits[1]):
+                    if not gliding and current and (limits is None or limits[0] <= current.value <= limits[1]):
                         offset = 32 - 32*i
-                        ax.annotate(f'{chr(65+i)}  {current.value:.3f}', (index, current.value),
+                        self._moving.append(ax.annotate(f'{chr(65+i)}  {current.value:.3f}', (index, current.value),
                                     xytext=(-24, offset), ha='right', va='center', textcoords='offset points',
-                                    color=palette[i], fontsize=10, fontweight='bold')
-                highest = None if is_ops else peak(points)
+                                    color=palette[i], fontsize=10, fontweight='bold'))
+                highest = None if is_ops or gliding else peak(points)
                 if highest:
                     ax.annotate(f'{chr(65+i)} {tr("Peak")}: {highest.value:.3f} ({highest.day})',
                                 (date_index[highest.day], highest.value),
@@ -627,20 +795,21 @@ class SeasonRaceView(QWidget):
                                 ha='right' if date_index[highest.day] > len(self.axis.dates)*.7 else 'left',
                                 textcoords='offset points', color=palette[i], fontsize=8)
                 for p in valid:
-                    self._hover_targets.append((date_index[p.day],p.value,f'{name} · {p.day} · {metric} {repr(p.value)}'))
+                    if not gliding: self._hover_targets.append((date_index[p.day],p.value,f'{name} · {p.day} · {metric} {repr(p.value)}'))
                     stamps.append(p.fetched_at)
-            ax.axvline(index,color=colors['muted'],alpha=.35)
-            ax.set_xlim(-2,max(2,len(self.axis.dates)+1))
-            ticks = sorted({round(i*(len(self.axis.dates)-1)/5) for i in range(6)})
-            ax.set_xticks(ticks, [self.axis.dates[t][5:] for t in ticks])
-            ax.margins(y=.3)
+            if not gliding:
+                self._moving.append(ax.axvline(index,color=colors['muted'],alpha=.35))
+                ax.set_xlim(-2,max(2,len(self.axis.dates)+1))
+                ticks = sorted({round(i*(len(self.axis.dates)-1)/5) for i in range(6)})
+                ax.set_xticks(ticks, [self.axis.dates[t][5:] for t in ticks])
+                ax.margins(y=.3)
             if is_ops:
                 all_values = [p.value for series in self.points for p in series.values()]
-                if all_values:
+                if all_values and not gliding:
                     lo, hi = min(all_values), max(all_values)
                     pad = max(.05, (hi-lo)*.18)
                     ax.set_ylim(max(0, lo-pad), hi+pad)
-                if limits is not None:
+                if limits is not None and not gliding:
                     ax.set_ylim(*limits)
                 if len(self.points) == 2:
                     current = [points.get(day) for points in self.points]
@@ -654,13 +823,13 @@ class SeasonRaceView(QWidget):
                             ('<br/>' + escape(tr('Small sample: fewer than 50 PA.')) if min(a.pa, b.pa) < 50 else ''))
                     else:
                         self.summary_cards[2].setText(tr('Comparison unavailable') + f'\n{day}')
-            handles, labels = ax.get_legend_handles_labels()
-            if handles:
+            if not gliding and ax.get_legend_handles_labels()[0]:
                 legend = ax.legend(facecolor=colors['axes'], edgecolor=colors['border'])
                 for text in legend.get_texts(): text.set_color(colors['text'])
-            self.values.setText('   |   '.join(values))
+            self.values.setText('      '.join(values))
             self.status.setText(self.status.text()+f"\n{tr('Cache updated')}: {max(stamps) if stamps else '—'} · {tr('Calculated dates') if is_ops else tr('Samples')}: " + ' / '.join(str(len(points)) for points in self.points))
-        self.canvas.draw_idle()
+        if not gliding:
+            self.canvas.draw_idle()
 
     def _hover(self, event):
         if event.x is None or event.y is None or not event.inaxes:
@@ -675,7 +844,7 @@ class SeasonRaceView(QWidget):
     def choose_animation(self):
         if not self.axis or not self.axis.dates or self._workers:
             return
-        self.timer.stop()
+        self.timer.stop(); self._settle()
         self.play.setText(tr('Play'))
         dialog = RaceExportDialog(tuple(self.axis.dates), self)
         self._export_dialog = dialog
@@ -718,7 +887,7 @@ class SeasonRaceView(QWidget):
     def start_animation_export(self, path, options, start=0, end=None):
         if self._workers or not self.axis or not self.axis.dates:
             return False
-        self.timer.stop()
+        self.timer.stop(); self._settle(); self.track.stop()
         snapshot = self.animation_snapshot(start, end)
         event = threading.Event(); self._export_cancel = event
         thread = RaceThread(lambda: export_animation(snapshot, options, Path(path), event, thread.progress.emit), self)
@@ -752,6 +921,7 @@ class SeasonRaceView(QWidget):
         suffix = Path(path).suffix.lower()
         if suffix not in {'.png','.jpg','.jpeg'}:
             QMessageBox.warning(self, tr('Save'), tr('Choose PNG or JPEG.')); return False
+        self.intro.stop(); self._settle(); self.track.stop()    # A still never contains an effect.
         self.canvas.draw()
         ok = self.grab().save(str(path), 'PNG' if suffix == '.png' else 'JPEG', 95)
         if not ok: QMessageBox.warning(self, tr('Save'), tr('Image save failed.'))
@@ -777,13 +947,13 @@ class SeasonRaceView(QWidget):
         for box in self.role_boxes:
             box.setItemText(0,tr('Batting')); box.setItemText(1,tr('Pitching'))
         self.metric.setAccessibleName(tr('Race metric'))
-        self.notice.setText(tr('Fictional values for UI demonstration only. No real player records or FanGraphs cache writes.') if self._demo_only else '\n'.join(tr(t) for t in (NOTICE, LINK_NOTICE, RANGE_NOTICE)))
+        self.notice.setText(tr('Fictional values for UI demonstration only. No real player records or FanGraphs cache writes.') if self._demo_only else '\n'.join(tr(t) for t in (NOTICE, LINK_NOTICE, MOTION_NOTICE, RANGE_NOTICE)))
         if self.metric.currentData() == 'ops' and not self._demo_only:
             self.notice.setText(tr('OPS uses completed regular-season games before today (UTC). Counts are summed before calculating OBP + SLG. Off-days retain cumulative values; missing counts are not estimated. Current corrected records, not historical snapshots.'))
         self._draw()
 
     def hideEvent(self, event):
-        self.cancel()
+        self.intro.stop(); self.cancel()
         if self._motion_cid is not None:
             self.canvas.mpl_disconnect(self._motion_cid); self._motion_cid = None
         if self._demo_window is not None: self._demo_window.close()
@@ -793,6 +963,7 @@ class SeasonRaceView(QWidget):
         if self._motion_cid is None:
             self._motion_cid = self.canvas.mpl_connect('motion_notify_event', self._hover)
         self.retranslate(); super().showEvent(event)
+        self._play_intro()
 
     def closeEvent(self, event):
         self.cancel()

@@ -15,13 +15,11 @@ class StatCard(HudPanel):
         main_val: str,
         unit: str,
         subtext: str,
-        indicator_color: str | None = None,
         watermark_text: str = "",
         parent=None,
     ):
         super().__init__(parent)
 
-        self.indicator_color = QColor(indicator_color) if indicator_color else None
         self.watermark_text = watermark_text
 
         self.setObjectName("StatCard")
@@ -85,7 +83,7 @@ class StatCard(HudPanel):
     def paintEvent(self, a0: QPaintEvent):
         super().paintEvent(a0)
 
-        if not self.watermark_text and not self.indicator_color:
+        if not self.watermark_text:
             return
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -113,6 +111,3 @@ class StatCard(HudPanel):
                 | Qt.AlignmentFlag.AlignVCenter,
                 self.watermark_text,
             )
-
-        if self.indicator_color:
-            painter.fillRect(0, 0, 2, self.height(), self.indicator_color)

@@ -13,7 +13,10 @@ from ui.game_snapshot import game_context, has_live_count, inning_text, section,
 from models.game import GameDetail
 from services.home_service import HomeSnapshot
 from services.player_name_localization import localized_player_name
+from services.team_localization import localized_team_name
 from ui.components import BaseballDiamondWidget
+from ui.game_cards import GameBoard
+from ui.motion import flash_score
 from ui.season_recap import SeasonRecapCard, format_saved_time
 
 
@@ -75,6 +78,9 @@ class HomeView(QScrollArea):
     schedule_changed = pyqtSignal(str, str)
     player_selected = pyqtSignal(int, int)
     navigate_requested = pyqtSignal(str, int)
+    board_game_requested = pyqtSignal(int)
+    replay_requested = pyqtSignal()
+    date_requested = pyqtSignal(str)
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
@@ -87,6 +93,7 @@ class HomeView(QScrollArea):
         self._game_count = 0
         self._game_detail: GameDetail | None = None
         self._columns = 0
+        self._latest: dict | None = None
         body = QWidget()
         body.setMinimumWidth(0)
         self.setWidget(body)
@@ -107,7 +114,6 @@ class HomeView(QScrollArea):
         self.season.setAccessibleName(tr('Home season'))
         self.refresh = HomeActionButton()
         self.refresh.setCursor(Qt.CursorShape.PointingHandCursor)
-        root.addLayout(self.selection)
         self.schedule = QLabel()
         self.schedule.setWordWrap(True)
         self.schedule.setObjectName('homeNotice')
@@ -119,6 +125,30 @@ class HomeView(QScrollArea):
         schedule_row.addWidget(self.schedule, 1)
         schedule_row.addWidget(self.gameday)
         root.addLayout(schedule_row)
+        # Off days and winter: one step to the last real baseball.
+        self.latest = QFrame()
+        self.latest.setObjectName('panel')
+        latest = QHBoxLayout(self.latest)
+        latest.setContentsMargins(16, 13, 16, 13)
+        latest.setSpacing(14)
+        latest_text = QVBoxLayout()
+        latest_text.setSpacing(3)
+        self.latest_heading, self.latest_matchup = QLabel(), QLabel()
+        self.latest_heading.setObjectName('homeEyebrow')
+        self.latest_matchup.setObjectName('homeSection')
+        for label in (self.latest_heading, self.latest_matchup):
+            label.setWordWrap(True)
+            label.setTextFormat(Qt.TextFormat.PlainText)
+            label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+            latest_text.addWidget(label)
+        latest.addLayout(latest_text, 1)
+        self.latest_button = QPushButton()
+        self.latest_button.setProperty('primary', True)
+        self.latest_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.latest_button.clicked.connect(lambda: self._latest and self.date_requested.emit(self._latest['date']))
+        latest.addWidget(self.latest_button)
+        root.addWidget(self.latest)
+        self.latest.hide()
         self.scoreboard = QFrame()
         self.scoreboard.setObjectName('panel')
         scoreboard_layout = QHBoxLayout(self.scoreboard)
@@ -148,12 +178,23 @@ class HomeView(QScrollArea):
         scoreboard_layout.addWidget(self.scoreboard_score)
         self.baseball_diamond = BaseballDiamondWidget()
         scoreboard_layout.addWidget(self.baseball_diamond)
+        self.replay_button = QPushButton()
+        self.replay_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.replay_button.clicked.connect(self.replay_requested)
+        scoreboard_layout.addWidget(self.replay_button)
         root.addWidget(self.scoreboard)
         self.scoreboard.hide()
+        self._last_score = None
+        self.board = GameBoard()
+        self.board.game_chosen.connect(self.board_game_requested)
+        root.addWidget(self.board)
+        root.addLayout(self.selection)
         self.grid = QGridLayout()
         self.grid.setSpacing(8)
         self.buttons = {}
         for key, icon, heading, detail in (
+            ('replay', 'replay', 'Game replay', 'Watch decisive plays with real pitch flight and win probability.'),
+            ('strategy', 'strategy', 'Strategy Lab', 'Test steals, bunts and walks in any situation.'),
             ('player', 'search', 'Explore a player', 'Search a player and inspect the selected season.'),
             ('compare', 'compare', 'Compare Players', 'Compare 2–4 players by raw metrics, league position and relative strengths.'),
             ('race', 'race', 'Season Race', 'Choose two players in Advanced Compare, then open Season Race.'),
@@ -190,7 +231,6 @@ class HomeView(QScrollArea):
         self.state.setObjectName('subtitle')
         self.state.setWordWrap(True)
         library.addWidget(self.state, 7, 0, 1, 3)
-        root.addWidget(self.inventory)
         self.favorite_heading = QLabel()
         self.favorite_heading.setWordWrap(True)
         self.favorite_heading.setObjectName('homeSection')
@@ -222,6 +262,7 @@ class HomeView(QScrollArea):
         self.recap_layout = QGridLayout()
         self.recap_layout.setSpacing(10)
         root.addLayout(self.recap_layout)
+        root.addWidget(self.inventory)
         self.recap_cards = []
         self._recap_key = None
         self.recap_hint.setObjectName('subtitle')
@@ -258,8 +299,9 @@ class HomeView(QScrollArea):
         self.favorite_tools.setColumnStretch(0, 3)
         self.favorite_tools.setColumnStretch(1, 0 if narrow else 2)
         for i, button in enumerate(self.buttons.values()):
-            self.grid.addWidget(button, i // columns, i % columns)
-            self.grid.setColumnStretch(i, 1 if i < columns else 0)
+            across = 3 if columns == 4 else columns     # Six actions fill whole rows.
+            self.grid.addWidget(button, i // across, i % across)
+            self.grid.setColumnStretch(i, 1 if i < across else 0)
         self._arrange_recaps()
 
     def resizeEvent(self, event) -> None:
@@ -293,12 +335,26 @@ class HomeView(QScrollArea):
         self._schedule_state, self._schedule_date, self._game_count = state, date_text, count
         if changed_day or state in ('empty', 'error'):
             self.set_game_detail(None)
+        if changed_day or state in ('ready', 'error'):
+            self._latest = None
+        if changed_day or state in ('empty', 'error'):
+            self.board.set_games([])
         self.schedule_changed.emit(state, date_text)
         self._render_schedule()
+
+    def set_games(self, games) -> None:
+        # One game is already the scoreboard above; a single card repeats it.
+        self.board.set_games(games if len(games) > 1 else [])
+
+    def set_latest_day(self, latest: dict | None, for_date: str) -> None:
+        if for_date == self._schedule_date and self._schedule_state == 'empty':
+            self._latest = latest
+            self._render_schedule()
 
     def set_game_detail(self, detail: GameDetail | None) -> None:
         self._game_detail = detail
         if detail is None:
+            self._last_score = None
             self.scoreboard.hide()
             self.baseball_diamond.update_runners(False, False, False)
             return
@@ -312,7 +368,21 @@ class HomeView(QScrollArea):
         self.scoreboard_score.setText('  –  '.join(scores))
         self.scoreboard_score.setVisible(scores != ('—', '—'))
         official = section(detail.raw, 'gameData', 'datetime').get('officialDate')
-        self.scoreboard_status.setText(game_context(detail, include_date=official != self._schedule_date))
+        context = game_context(detail, include_date=official != self._schedule_date)
+        timeline = detail.timeline
+        if timeline is not None:
+            last = timeline.plays[-1]
+            chance = last.home_after
+            if not timeline.final:
+                context = f"{tr('Win probability')} {home if chance >= .5 else away} {max(chance, 1 - chance):.0%}   ·   {context}"
+            elif timeline.comeback and timeline.comeback < .35:
+                context = (f"{home if last.home > last.away else away} {tr('won from a low of')} {timeline.comeback:.0%}   ·   {context}")
+        self.replay_button.setVisible(timeline is not None)
+        self.scoreboard_status.setText(context)
+        score = detail.game_pk, detail.away.score, detail.home.score
+        if self._last_score is not None and self._last_score[0] == score[0] and self._last_score != score:
+            flash_score(self.scoreboard)
+        self._last_score = score
         self.baseball_diamond.setVisible(live)
         self.baseball_diamond.update_runners(
             live and detail.on_first, live and detail.on_second, live and detail.on_third
@@ -330,6 +400,8 @@ class HomeView(QScrollArea):
         for key, label in self.count_labels.items():
             label.setText(tr(key))
         self.gameday.setText(tr('Gameday'))
+        self.replay_button.setText(tr('Watch replay'))
+        self.latest_button.setText(tr('Open this day'))
         self.gameday.setAccessibleDescription(tr('Games are available. Open Gameday from the tabs.'))
         self.favorite_hint.setText(tr('Click a player to open this season. Add favorites from a player profile.'))
         search_label = tr('Filter favorites by player name or team')
@@ -355,6 +427,15 @@ class HomeView(QScrollArea):
         if ready and self._game_count:
             status = f'{status}  {self._game_count}'
         self.schedule.setText('   ·   '.join(filter(None, (self._schedule_date, status))))
+        latest = self._latest
+        self.latest.setVisible(bool(latest))
+        if latest:
+            self.latest_heading.setText('   ·   '.join(filter(None, (
+                tr('Most recent games'), latest['date'], tr(latest['series'])))))
+            result = f"{localized_team_name(None, latest['away'])}  {latest['away_score']} – {latest['home_score']}  {localized_team_name(None, latest['home'])}"
+            if latest['count'] > 1:
+                result += f"   +{latest['count'] - 1}"
+            self.latest_matchup.setText(result)
 
     def _render(self) -> None:
         self._render_schedule()
