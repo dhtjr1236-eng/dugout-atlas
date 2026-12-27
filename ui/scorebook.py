@@ -10,7 +10,7 @@ from PyQt6.QtWidgets import QStyle, QStyledItemDelegate, QTabWidget, QWidget
 
 from config.i18n import tr
 from config.theme_tokens import active_theme, tokens_for
-from ui.motion import reduced_motion
+from ui.motion import PageSweep, reduced_motion
 
 
 # Line icons are defined in a common 20-unit coordinate space for sharp HiDPI rendering.
@@ -25,6 +25,10 @@ _PATHS = {
     'down': 'M5 8l5 5 5-5',
     'up': 'M5 12l5-5 5 5',
     'compare': 'M2.5 4h6v12h-6zM11.5 4h6v12h-6zM5.5 8v4M14.5 8v4',
+    'back': 'M16 10H4M9 5l-5 5 5 5',
+    'forward': 'M4 10h12M11 5l5 5-5 5',
+    'replay': 'M5 3.5v13l11-6.5zM2 4v12',
+    'strategy': 'M10 2.5 17.5 10 10 17.5 2.5 10zM10 7.5 12.5 10 10 12.5 7.5 10z',
     'race': 'M2 16V4M2 16h16M5 12l4-5 3 3 5-7M14 3h3v3',
     'standings': 'M2 4h16M2 8h16M2 12h16M2 16h16M6 4v12M13 4v12',
 }
@@ -48,7 +52,29 @@ class WorkspaceTabs(QTabWidget):
 
     def __init__(self):
         super().__init__()
+        self._shown = None
+        self._sweep = None
         self.currentChanged.connect(self.updateGeometry)
+        self.currentChanged.connect(self._sweep_to)
+
+    def _sweep_to(self, index: int) -> None:
+        old, new = self._shown, self.widget(index)
+        self._shown = new
+        if self._sweep is not None:
+            self._sweep.stop()
+        if old is None or new is None or old is new or not self.isVisible() or reduced_motion():
+            return
+        # Both pages are the size of the stack, so their pictures line up.
+        size = old.size()
+        if size.isEmpty():
+            return
+        direction = index - self.indexOf(old)
+        if self._sweep is None:
+            self._sweep = PageSweep(new.parentWidget())
+        if new.size() != self._sweep.parentWidget().size():
+            new.resize(self._sweep.parentWidget().size())
+        self._sweep.setGeometry(self._sweep.parentWidget().rect())
+        self._sweep.start(old.grab(), new.grab(), direction)
 
     def minimumSizeHint(self):
         page = self.currentWidget()
@@ -79,8 +105,6 @@ class GameRows(QStyledItemDelegate):
         painter.fillRect(bounds, QColor(colors['--color-' + surface]))
         painter.fillRect(bounds.left(), bounds.bottom(), bounds.width(), 1, QColor(colors['--color-border']))
         accent = QColor(colors['--color-primary'])
-        if selected:
-            painter.fillRect(bounds.left(), bounds.top(), 3, bounds.height(), accent)
         if option.state & QStyle.StateFlag.State_HasFocus:
             painter.setPen(accent)
             painter.drawRect(bounds.adjusted(0, 0, -1, -1))

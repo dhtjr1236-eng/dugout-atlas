@@ -225,3 +225,16 @@ def race_palette(theme: ThemeName, accent: AccentName | str) -> tuple[str, str, 
     secondary = tokens_for(theme, 'purple')["--color-primary"] if accent == 'gold' else tokens["--color-warning"]
     tertiary = tokens_for(theme, 'emerald' if accent == 'magenta' else 'magenta')["--color-primary"]
     return tokens["--color-primary"], secondary, tertiary
+
+
+def game_colors(theme: ThemeName | None = None) -> dict[str, str]:
+    """Fixed meanings in Replay and Strategy Lab, independent of the accent.
+
+    Validated for lightness, colour-vision separation and contrast on both
+    card surfaces. Pitch families and teams always carry a written label too.
+    """
+    if (theme or _active_theme) == "dark":
+        return {"home": "#3E93E8", "away": "#C4811A", "fast": "#E8604E",
+                "breaking": "#3E93E8", "offspeed": "#B98A12", "other": "#94A3B8"}
+    return {"home": "#2C7BD0", "away": "#B06A00", "fast": "#C8453A",
+            "breaking": "#2C7BD0", "offspeed": "#9A7400", "other": "#606B7D"}

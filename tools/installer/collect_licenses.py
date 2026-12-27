@@ -18,6 +18,8 @@ def collect():
     if OUT.exists():
         shutil.rmtree(OUT)
     OUT.mkdir(parents=True)
+    shutil.copyfile(ROOT / 'LICENSE', OUT / 'LICENSE-Dugout-Atlas.txt')
+    shutil.copyfile(ROOT / 'NOTICE', OUT / 'NOTICE-Dugout-Atlas.txt')
     inventory = []
     for dist in sorted(distributions(), key=lambda d: d.metadata.get('Name', '').lower()):
         name = dist.metadata.get('Name', 'unknown')

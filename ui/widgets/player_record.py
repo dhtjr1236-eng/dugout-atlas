@@ -231,8 +231,7 @@ class SeasonBook(HudPanel):
             f"QTabBar#playerSources::tab:selected {{color: {colors['--color-primary']}; "
             f"border-bottom: 2px solid {colors['--color-primary']}; }}"
             f"QTabBar#playerSources::tab:hover {{background: {colors['--color-surface-selected']}; }}"
-            "QFrame#seasonReading {background: transparent; border: 0; "
-            f"border-left: 1px solid {colors['--color-border']}; }}"
+            "QFrame#seasonReading {background: transparent; border: 0; }"
             f"QFrame#seasonReading QLabel:disabled {{color: {colors['--color-text-subtle']};}}"
         )
 

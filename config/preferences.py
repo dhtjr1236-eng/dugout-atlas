@@ -6,9 +6,16 @@ if TYPE_CHECKING:
     from PyQt6.QtCore import QSettings
 
 
+def store_identity() -> tuple[str, str]:
+    from config.paths import app_identity
+    app_name = 'Dugout Atlas Dev' if app_identity() == 'dev' else 'Dugout Atlas'
+    return ('Dugout Atlas', app_name)
+
+
 def store() -> QSettings:
     from PyQt6.QtCore import QSettings
-    return QSettings('Dugout Atlas', 'Dugout Atlas')
+    org, app_name = store_identity()
+    return QSettings(org, app_name)
 
 
 def _preference_key(key: str) -> str:

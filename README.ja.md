@@ -1,12 +1,12 @@
-# Dugout Atlas
+# Dugout Atlas v2.2
 
 [English](README.md) · [한국어](README.ko.md) · 日本語
 
 Dugout Atlas は、MLB の試合記録から選手のシーズン成績をたどり、投球やスイングのデータを調べられる Windows 用デスクトップアプリです。
 
-**[Windows x64 版をダウンロード](https://github.com/dhtjr1236-eng/dugout-atlas/releases/latest)** · [インストールとバックアップ](docs/GUIDE.ja.md) · [v2.1 の変更点](docs/PATCH_v2.1.md)
+**[Windows x64 版をダウンロード](https://github.com/dhtjr1236-eng/dugout-atlas/releases/latest)** · [インストールとバックアップ](docs/GUIDE.ja.md) · [v2.2 の変更点](docs/PATCH_v2.2.md)
 
-このページの画面は **v2.1** のものです。リンク先には最新の公開版が表示されます。インストール前にバージョンをご確認ください。
+ソースは **v2.2** です。画面例は以前の版を含みます。リンク先には最新の公開版が表示されます。インストール前にバージョンをご確認ください。
 
 ![アーロン・ジャッジの2025年の打撃成績、バットスピード、打球速度の分布](docs/images/player.png)
 
@@ -27,3 +27,7 @@ Python 3.13 x64 を用意し、`install.bat` で仮想環境の作成とテス�
 [設計とデータ処理](ARCHITECTURE.md) · [指標の計算方法](docs/ANALYSIS.md) · [ビルドと検証](docs/DEVELOPMENT.md)
 
 MLB やデータ提供元とは独立したプロジェクトです。取得できるデータは提供元の利用条件や応答状況によって異なります。
+
+## License / Attribution
+
+[GPL-3.0-only](LICENSE) · [Author attribution and redistribution notice](NOTICE) · [Third-party rights](docs/RIGHTS.md).

@@ -1,0 +1,9 @@
+{
+  "files": {
+    "authority.json": "88931c065bb1bf8809f3f77aae6d6e06d0a7db7c732d874c5c24944ac31e21ea",
+    "codes.json": "003dfa29d787ce018c81c8203352171a3d9316d8f695400d426d0a8f0ecc114f",
+    "knowledge.json": "cacd2fd8b3ba3a5136735b1cd4465a93790060b81397556363cf42b9e6fafac1"
+  },
+  "rulesHash": "d727e40201e678516a7697123fb1eb03fb910f6bf89fcf60ad624a61e241d7af",
+  "schemaVersion": 1
+}

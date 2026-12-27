@@ -37,6 +37,22 @@ else:
 
 
 @pytest.fixture(autouse=True)
+def _collect_between_tests():
+    """The same rule as ui.gui_gc: never free a window inside a Qt callback."""
+    import gc
+    gc.disable()
+    yield
+    if QSettings is not None:
+        from PyQt6.QtCore import QEvent
+        from PyQt6.QtWidgets import QApplication
+        if QApplication.instance() is not None and QApplication.topLevelWidgets():
+            # A running app finishes deleteLater() before its collection timer.
+            # Without an event loop the window would outlive its Python half.
+            QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+            gc.collect()
+
+
+@pytest.fixture(autouse=True)
 def _isolated_preferences(tmp_path, monkeypatch):
     if QSettings is None:
         return

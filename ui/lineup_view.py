@@ -91,7 +91,7 @@ class LineupView(QWidget):
             prefix = "SP" if index == 1 else f"RP {index - 1}"
             text = f"{prefix}. {pitcher.name}"
             if line:
-                text += f"   |   {line}"
+                text += f"     {line}"
             button = QPushButton(tr(text))
             button.setCursor(Qt.CursorShape.PointingHandCursor)
             button.clicked.connect(

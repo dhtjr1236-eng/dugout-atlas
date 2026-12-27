@@ -19,6 +19,15 @@ class CharacterRenderer:
     def clear_headshots(self) -> None:
         self._photos.clear()
 
+    def photo(self, mlbam_id: int) -> np.ndarray | None:
+        """The loaded photo as 8-bit RGBA, or None while the helmet stands in."""
+        if mlbam_id not in self._photos:
+            return None
+        data = np.asarray(self._photos[mlbam_id].get_data())
+        if data.dtype != np.uint8:
+            data = (np.clip(data, 0, 1) * 255).astype(np.uint8)
+        return data if data.ndim == 3 and data.shape[2] == 4 else None
+
     def marker(self, mlbam_id: int, name: str, color: str,
                mode: str = 'vector') -> DrawingArea | OffsetImage:
         """Reuse artwork across scrubbing; missing headshots immediately use helmets."""

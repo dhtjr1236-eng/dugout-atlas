@@ -23,6 +23,10 @@ from ui.game_snapshot import (BATTING, PITCHING, box_lines, game_context,
                               has_live_count, inning_text, section, value_text)
 from ui.widgets.svg_logo import SvgLogoLabel
 from ui.components.diamond_widget import BaseballDiamondWidget
+from ui.motion import flash_score
+from services.game_state import leverage_band
+
+_AT_BAT = Qt.ItemDataRole.UserRole + 2
 
 
 class _GameTable(QTableWidget):
@@ -48,6 +52,8 @@ class _GameTable(QTableWidget):
 class GameView(QWidget):
     player_selected = pyqtSignal(int)
     date_focus_requested = pyqtSignal()
+    replay_requested = pyqtSignal(int)      # atBatIndex, or -1 for the whole game.
+    strategy_requested = pyqtSignal(object, int)
     player_clicked = pyqtSignal(int)  # Compatibility for external consumers.
 
     def __init__(self) -> None:
@@ -71,7 +77,23 @@ class GameView(QWidget):
         self.game_metadata.setTextFormat(Qt.TextFormat.PlainText)
         self.game_metadata.setWordWrap(True)
         self.game_metadata.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
-        overview.addWidget(self.game_metadata)
+        meta = QHBoxLayout()
+        meta.addWidget(self.game_metadata, 1)
+        self.moment_button = QPushButton(tr("Strategy Lab"))
+        self.moment_button.setToolTip(tr("Try this moment in Strategy Lab"))
+        self.moment_button.clicked.connect(self._open_strategy)
+        self.moment_button.hide()
+        self.replay_button = QPushButton(tr("Watch replay"))
+        self.replay_button.setProperty("primary", True)
+        self.replay_button.clicked.connect(lambda: self.replay_requested.emit(-1))
+        self.replay_button.hide()
+        for button in (self.moment_button, self.replay_button):
+            button.setCursor(Qt.CursorShape.PointingHandCursor)
+            meta.addWidget(button)
+        overview.addLayout(meta)
+        self._header = header
+        self._timeline = None
+        self._last_score = None
         score = QHBoxLayout()
         self.away_logo = SvgLogoLabel(44)
         self.home_logo = SvgLogoLabel(44)
@@ -175,6 +197,13 @@ class GameView(QWidget):
         self._recent_label = recent
         latest.addWidget(self.play_label, 1)
         overview.addLayout(latest)
+        self.moment_label = QLabel()
+        self.moment_label.setObjectName("homeEyebrow")
+        self.moment_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.moment_label.setWordWrap(True)
+        self.moment_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.moment_label.hide()
+        overview.addWidget(self.moment_label)
         root.addWidget(header)
 
         self.linescore = QTableWidget(2, 1)
@@ -238,6 +267,7 @@ class GameView(QWidget):
         self.game_date = self.game_season = None
         self._batter_id = self._pitcher_id = None
         self._club_codes = None
+        self._timeline = self._last_score = None
         self.baseball_diamond.update_runners(False, False, False)
         for widget in self._game_content:
             widget.hide()
@@ -252,7 +282,43 @@ class GameView(QWidget):
             self.player_tables.widget(i).setRowCount(0)
         self.empty.show()
 
+    def _render_moment(self) -> None:
+        """One line of context: who is ahead, by how much, and is it tense?"""
+        timeline = self._timeline
+        self.replay_button.setVisible(timeline is not None)
+        live = timeline is not None and not timeline.final
+        self.moment_button.setVisible(live)
+        self.moment_label.setVisible(timeline is not None)
+        if timeline is None:
+            return
+        last = timeline.plays[-1]
+        if live:
+            leader, chance = ((timeline.home, last.home_after) if last.home_after >= .5 else (timeline.away, 1 - last.home_after))
+            text = f"{tr('Win probability')}  {leader} {chance:.0%}   ·   {tr('Leverage')} {last.leverage:.1f} · {tr(leverage_band(last.leverage))}"
+        else:
+            keys = timeline.key_moments(1)
+            if not keys:
+                self.moment_label.hide()
+                return
+            play = timeline.plays[keys[0]]
+            team = timeline.home if play.home_after > play.home_before else timeline.away
+            inning = tr(f"{'Bottom' if play.before.bottom else 'Top'} {play.before.inning}")
+            text = (f"{tr('Biggest swing')}   {inning} · {tr(play.event)}   {team} +{abs(play.home_after - play.home_before) * 100:.0f}%p")
+        self.moment_label.setText(text)
+
+    def _open_strategy(self) -> None:
+        if self._timeline is not None:
+            play = self._timeline.plays[-1]
+            self.strategy_requested.emit(play.before, play.batter_id)
+
+    def link_replay(self, item: QTableWidgetItem, at_bat: object) -> None:
+        """Descriptions open the replay; names keep opening the player."""
+        if type(at_bat) is int and at_bat >= 0 and self._timeline is not None:
+            item.setData(_AT_BAT, at_bat)
+            item.setToolTip(f"{item.text()}\n{tr('Click to watch this play.')}")
+
     def refresh_presentation(self) -> None:
+        self._render_moment()
         # Team abbreviations (notably San Diego's SD) are feed identifiers,
         # not metric labels that can be translated as standard deviation.
         if self._club_codes:
@@ -312,7 +378,8 @@ class GameView(QWidget):
         table.itemClicked.connect(self._select_item)
         table.cellEntered.connect(lambda r, c: table.viewport().setCursor(
             Qt.CursorShape.PointingHandCursor if table.item(r, c) and
-            table.item(r, c).data(Qt.ItemDataRole.UserRole) else Qt.CursorShape.ArrowCursor))
+            (table.item(r, c).data(Qt.ItemDataRole.UserRole) or table.item(r, c).data(_AT_BAT) is not None)
+            else Qt.CursorShape.ArrowCursor))
         return table
 
     def _box_table(self, metrics) -> QTableWidget:
@@ -337,6 +404,8 @@ class GameView(QWidget):
         player_id = item.data(Qt.ItemDataRole.UserRole)
         if type(player_id) is int and player_id > 0:
             self.player_selected.emit(player_id)
+        elif item.data(_AT_BAT) is not None:
+            self.replay_requested.emit(item.data(_AT_BAT))
 
     @staticmethod
     def _person_item(name: str, player_id: object) -> QTableWidgetItem:
@@ -380,6 +449,7 @@ class GameView(QWidget):
             description = section(play, "result").get("description") or "—"
             item = QTableWidgetItem(description)
             item.setToolTip(description)
+            self.link_replay(item, about.get("atBatIndex"))
             self.plays.setItem(row, 3, item)
         self.plays.resizeColumnsToContents()
 
@@ -436,6 +506,11 @@ class GameView(QWidget):
             self.game_season = int(section(data, "game").get("season") or self.game_date[:4])
         except (ValueError, TypeError):
             self.game_season = None
+        self._timeline = detail.timeline
+        score = detail.game_pk, detail.away.score, detail.home.score
+        if self._last_score is not None and self._last_score[0] == score[0] and self._last_score != score:
+            flash_score(self._header)
+        self._last_score = score
         self._set_player_tables(detail)
         self._club_codes = detail.away.abbreviation or detail.away.name, detail.home.abbreviation or detail.home.name
         self.refresh_presentation()

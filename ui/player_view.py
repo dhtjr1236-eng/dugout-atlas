@@ -20,6 +20,7 @@ from PyQt6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLayout,
+    QPushButton,
     QScrollArea,
     QSizePolicy,
     QTableWidget,
@@ -52,6 +53,7 @@ from ui.widgets.player_presentation import ActivePageTabs, WarCard, fit_table
 class PlayerView(QWidget):
     progress = pyqtSignal(object)
     role_requested = pyqtSignal(bool)
+    strategy_requested = pyqtSignal()
     pitch_analysis_requested = pyqtSignal()
     trend_period_changed = pyqtSignal(str)
     trend_season_changed = pyqtSignal(int)
@@ -135,6 +137,12 @@ class PlayerView(QWidget):
         self.two_way_note.setWordWrap(True)
         self.identity_layout.addWidget(self.two_way_note)
         self.two_way_note.hide()
+        self.strategy_button = QPushButton(tr("Bat in Strategy Lab"))
+        self.strategy_button.setToolTip(tr("Use this season's batting line for the hitter at the plate."))
+        self.strategy_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.strategy_button.clicked.connect(self.strategy_requested)
+        self.identity_layout.addWidget(self.strategy_button, 0, Qt.AlignmentFlag.AlignLeft)
+        self.strategy_button.hide()
         identity_row.addLayout(self.identity_layout, 1)
         self.hero_grid.addWidget(self.identity, 0, 0)
         self.layout.addWidget(self.hero)
@@ -383,6 +391,7 @@ class PlayerView(QWidget):
         self.war_card.loading()
         self.two_way_note.hide()
         self.role_selector.hide()
+        self.strategy_button.hide()
         self.portrait.clear_photo()
         # Never let a new request's heading sit above a previous player's numbers.
         self.summary_container.hide()
@@ -502,6 +511,7 @@ class PlayerView(QWidget):
         self.pitch_analysis.reset()
         self.pitch_analysis_box.setVisible(profile.is_pitcher)
         self._set_player_heading(profile)
+        self.strategy_button.setVisible(not profile.is_pitcher)
 
         if profile.is_pitcher:
             self.trend_controls.hide()

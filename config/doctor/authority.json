@@ -1,0 +1,60 @@
+{
+  "schemaVersion": 1,
+  "unknownAction": "never",
+  "neverEffects": [
+    "exposePrivatePaths",
+    "deleteFavorites",
+    "deleteImportedBRefFiles",
+    "bypassCircuitBreakerSilently"
+  ],
+  "actions": [
+    {
+      "id": "bref.resetBreaker",
+      "kind": "restoration",
+      "askEachTime": false,
+      "verification": "breakerClosed",
+      "label": "Reset B-Ref breaker",
+      "description": "Clears the temporary HTTP 403/429 pause and in-memory B-Ref daily cache without deleting imported files."
+    },
+    {
+      "id": "bref.openDownloadPage",
+      "kind": "userGuided",
+      "askEachTime": true,
+      "verification": "none",
+      "label": "Open B-Ref data page",
+      "description": "Opens the official Baseball-Reference WAR download page in your default browser."
+    },
+    {
+      "id": "bref.importLocalFile",
+      "kind": "userGuided",
+      "askEachTime": true,
+      "verification": "snapshotPresent",
+      "label": "Import B-Ref file",
+      "description": "Imports a user-selected official B-Ref WAR ZIP, TXT, or CSV file into the local store."
+    },
+    {
+      "id": "cache.clearSource",
+      "kind": "reversible",
+      "askEachTime": false,
+      "verification": "cacheCleared",
+      "label": "Clear source cache",
+      "description": "Clears disposable cache entries for one selected provider while keeping favorites and imported B-Ref files."
+    },
+    {
+      "id": "cache.clearAll",
+      "kind": "reversible",
+      "askEachTime": true,
+      "verification": "cacheCleared",
+      "label": "Clear all caches",
+      "description": "Clears all disposable provider caches while preserving favorites and imported B-Ref snapshots."
+    },
+    {
+      "id": "db.checkIntegrity",
+      "kind": "restoration",
+      "askEachTime": false,
+      "verification": "sqliteOk",
+      "label": "Verify database",
+      "description": "Runs SQLite PRAGMA quick_check without modifying any stored data."
+    }
+  ]
+}

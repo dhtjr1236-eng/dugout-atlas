@@ -2630,5 +2630,980 @@
   {"en": "Whiff % by Pitch", "ko": "구종별 헛스윙률", "ja": "球種別空振り率"},
   {"en": "fWAR Trend", "ko": "fWAR 추이", "ja": "fWARの推移"},
   {"en": "wRC+ Trend", "ko": "wRC+ 추이", "ja": "wRC+の推移"},
-  {"en": "Period · Fastball", "ko": "기간 · 패스트볼", "ja": "期間・速球"}
+  {"en": "Period · Fastball", "ko": "기간 · 패스트볼", "ja": "期間・速球"},
+  {
+    "en": "1× real speed",
+    "ko": "1× 실제 속도",
+    "ja": "1× 実速度"
+  },
+  {
+    "en": "½× speed",
+    "ko": "½× 속도",
+    "ja": "½× 速度"
+  },
+  {
+    "en": "¼× slow motion",
+    "ko": "¼× 슬로 모션",
+    "ja": "¼× スロー"
+  },
+  {
+    "en": "About even",
+    "ko": "거의 차이 없음",
+    "ja": "ほぼ互角"
+  },
+  {
+    "en": "Act it out",
+    "ko": "움직임 보기",
+    "ja": "動きを見る"
+  },
+  {
+    "en": "All plays",
+    "ko": "전체 플레이",
+    "ja": "全プレー"
+  },
+  {
+    "en": "Back",
+    "ko": "뒤로",
+    "ja": "戻る"
+  },
+  {
+    "en": "Forward",
+    "ko": "앞으로",
+    "ja": "進む"
+  },
+  {
+    "en": "Ball",
+    "ko": "볼",
+    "ja": "ボール"
+  },
+  {
+    "en": "Ballpark replay",
+    "ko": "경기장 리플레이",
+    "ja": "球場リプレイ"
+  },
+  {
+    "en": "Bases empty",
+    "ko": "주자 없음",
+    "ja": "走者なし"
+  },
+  {
+    "en": "Bases loaded, tied, top 7",
+    "ko": "동점 7회초 1사 만루",
+    "ja": "同点 7回表 一死満塁"
+  },
+  {
+    "en": "Bat in Strategy Lab",
+    "ko": "전술실 타석에 세우기",
+    "ja": "戦術ラボで打席に立たせる"
+  },
+  {
+    "en": "Biggest swing",
+    "ko": "승부를 가른 순간",
+    "ja": "勝負を分けた場面"
+  },
+  {
+    "en": "Both runners go; a throw to third retires the lead runner.",
+    "ko": "두 주자가 함께 뜁니다. 실패하면 3루에서 앞 주자가 아웃됩니다.",
+    "ja": "走者2人がスタートします。失敗すると三塁で先の走者がアウトになります。"
+  },
+  {
+    "en": "Top half",
+    "ko": "초",
+    "ja": "表"
+  },
+  {
+    "en": "Bottom half",
+    "ko": "말",
+    "ja": "裏"
+  },
+  {
+    "en": "Break-even",
+    "ko": "손익분기",
+    "ja": "損益分岐"
+  },
+  {
+    "en": "Called strike",
+    "ko": "루킹 스트라이크",
+    "ja": "見逃しストライク"
+  },
+  {
+    "en": "Swinging strike",
+    "ko": "헛스윙",
+    "ja": "空振り"
+  },
+  {
+    "en": "Foul",
+    "ko": "파울",
+    "ja": "ファウル"
+  },
+  {
+    "en": "In play",
+    "ko": "인플레이",
+    "ja": "インプレー"
+  },
+  {
+    "en": "Hit by pitch",
+    "ko": "몸에 맞는 공",
+    "ja": "死球"
+  },
+  {
+    "en": "Pitch no.",
+    "ko": "투구",
+    "ja": "投球"
+  },
+  {
+    "en": "This pitch",
+    "ko": "투구",
+    "ja": "投球"
+  },
+  {
+    "en": "Chance",
+    "ko": "확률",
+    "ja": "確率"
+  },
+  {
+    "en": "Chance to score",
+    "ko": "득점 확률",
+    "ja": "得点確率"
+  },
+  {
+    "en": "Choose a game to replay its decisive plays pitch by pitch.",
+    "ko": "경기를 고르면 승부를 가른 순간을 공 하나하나 다시 볼 수 있습니다.",
+    "ja": "試合を選ぶと、勝負を分けた場面を一球ずつ見返せます。"
+  },
+  {
+    "en": "Clear reference",
+    "ko": "기준 해제",
+    "ja": "基準を解除"
+  },
+  {
+    "en": "Pin as reference",
+    "ko": "기준으로 고정",
+    "ja": "基準に固定"
+  },
+  {
+    "en": "Pin this situation, then change anything to compare.",
+    "ko": "지금 상황을 고정한 뒤 조건을 바꾸면 차이를 바로 보여줍니다.",
+    "ja": "今の状況を固定してから条件を変えると、差がすぐ分かります。"
+  },
+  {
+    "en": "Reference",
+    "ko": "기준",
+    "ja": "基準"
+  },
+  {
+    "en": "Click to watch this play.",
+    "ko": "클릭하면 이 플레이를 재생합니다.",
+    "ja": "クリックするとこのプレーを再生します。"
+  },
+  {
+    "en": "Compare decisions",
+    "ko": "작전 비교",
+    "ja": "作戦の比較"
+  },
+  {
+    "en": "Costs win probability",
+    "ko": "승리확률 손해",
+    "ja": "勝利確率を下げる"
+  },
+  {
+    "en": "Worth trying",
+    "ko": "시도할 가치 있음",
+    "ja": "試す価値あり"
+  },
+  {
+    "en": "Decisive plays",
+    "ko": "결정적 순간",
+    "ja": "決定的場面"
+  },
+  {
+    "en": "Scoring plays",
+    "ko": "득점 장면",
+    "ja": "得点場面"
+  },
+  {
+    "en": "Distance",
+    "ko": "비거리",
+    "ja": "飛距離"
+  },
+  {
+    "en": "Expected runs this inning",
+    "ko": "이번 이닝 기대 득점",
+    "ja": "この回の得点期待値"
+  },
+  {
+    "en": "Extra innings",
+    "ko": "연장전",
+    "ja": "延長戦"
+  },
+  {
+    "en": "One-run game",
+    "ko": "1점 차 승부",
+    "ja": "1点差ゲーム"
+  },
+  {
+    "en": "Leverage",
+    "ko": "긴박도",
+    "ja": "緊迫度"
+  },
+  {
+    "en": "Calm",
+    "ko": "낮음",
+    "ja": "低い"
+  },
+  {
+    "en": "Medium",
+    "ko": "보통",
+    "ja": "普通"
+  },
+  {
+    "en": "Tense",
+    "ko": "높음",
+    "ja": "高い"
+  },
+  {
+    "en": "Extreme",
+    "ko": "매우 높음",
+    "ja": "非常に高い"
+  },
+  {
+    "en": "Leverage compares how much this plate appearance could swing the game with an ordinary one (1.0).",
+    "ko": "이 타석이 승부를 얼마나 바꿀 수 있는지를 평범한 타석(1.0)과 비교한 값입니다.",
+    "ja": "この打席が勝敗をどれだけ動かし得るかを、平均的な打席（1.0）と比べた値です。"
+  },
+  {
+    "en": "Success",
+    "ko": "성공",
+    "ja": "成功"
+  },
+  {
+    "en": "Failure",
+    "ko": "실패",
+    "ja": "失敗"
+  },
+  {
+    "en": "Success rate",
+    "ko": "성공률",
+    "ja": "成功率"
+  },
+  {
+    "en": "No rate breaks even",
+    "ko": "손익분기 없음",
+    "ja": "損益分岐なし"
+  },
+  {
+    "en": "Now",
+    "ko": "현재",
+    "ja": "現在"
+  },
+  {
+    "en": "Offense",
+    "ko": "공격",
+    "ja": "攻撃"
+  },
+  {
+    "en": "First pitch",
+    "ko": "경기 시작",
+    "ja": "試合開始"
+  },
+  {
+    "en": "Game replay",
+    "ko": "경기 리플레이",
+    "ja": "試合リプレイ"
+  },
+  {
+    "en": "Replay",
+    "ko": "리플레이",
+    "ja": "リプレイ"
+  },
+  {
+    "en": "Watch replay",
+    "ko": "리플레이 보기",
+    "ja": "リプレイを見る"
+  },
+  {
+    "en": "Watch again",
+    "ko": "다시 보기",
+    "ja": "もう一度見る"
+  },
+  {
+    "en": "In progress",
+    "ko": "진행 중",
+    "ja": "進行中"
+  },
+  {
+    "en": "Intentional walk",
+    "ko": "고의4구",
+    "ja": "申告敬遠"
+  },
+  {
+    "en": "Steal second",
+    "ko": "2루 도루",
+    "ja": "二盗"
+  },
+  {
+    "en": "Steal third",
+    "ko": "3루 도루",
+    "ja": "三盗"
+  },
+  {
+    "en": "Double steal",
+    "ko": "더블 스틸",
+    "ja": "ダブルスチール"
+  },
+  {
+    "en": "Sacrifice bunt",
+    "ko": "희생번트",
+    "ja": "犠牲バント"
+  },
+  {
+    "en": "Squeeze bunt",
+    "ko": "스퀴즈 번트",
+    "ja": "スクイズ"
+  },
+  {
+    "en": "The runner on first goes. The batter still hits.",
+    "ko": "1루 주자가 뜁니다. 타자는 그대로 타석을 이어갑니다.",
+    "ja": "一塁走者がスタートします。打者はそのまま打席を続けます。"
+  },
+  {
+    "en": "The runner on second goes. The batter still hits.",
+    "ko": "2루 주자가 뜁니다. 타자는 그대로 타석을 이어갑니다.",
+    "ja": "二塁走者がスタートします。打者はそのまま打席を続けます。"
+  },
+  {
+    "en": "Trade the batter for one base. Failure forces the lead runner.",
+    "ko": "타자의 아웃과 한 베이스를 바꿉니다. 실패하면 앞 주자가 아웃됩니다.",
+    "ja": "打者のアウトと引き換えに一つ進めます。失敗すると先の走者がアウトになります。"
+  },
+  {
+    "en": "Score the runner from third for an out, or lose him at the plate.",
+    "ko": "아웃 하나로 3루 주자를 불러들입니다. 실패하면 홈에서 아웃됩니다.",
+    "ja": "アウト一つで三塁走者を還します。失敗すると本塁でアウトになります。"
+  },
+  {
+    "en": "The defense skips this batter and faces an average hitter.",
+    "ko": "수비가 이 타자를 거르고 평균 타자와 상대합니다.",
+    "ja": "守備側がこの打者を避け、平均的な打者と対戦します。"
+  },
+  {
+    "en": "Lead changes",
+    "ko": "역전",
+    "ja": "逆転"
+  },
+  {
+    "en": "League-average hitter",
+    "ko": "리그 평균 타자",
+    "ja": "リーグ平均の打者"
+  },
+  {
+    "en": "Strong hitter",
+    "ko": "강타자",
+    "ja": "強打者"
+  },
+  {
+    "en": "Weak hitter",
+    "ko": "약한 타자",
+    "ja": "打力の低い打者"
+  },
+  {
+    "en": "League-average model: it does not know the park, bullpen, defense, or runner speed. Use the success-rate slider for what you know about the players.",
+    "ko": "리그 평균 모델입니다. 구장, 불펜, 수비, 주자의 속도는 반영하지 않습니다. 선수에 대해 아는 내용은 성공률을 조절해 반영하세요.",
+    "ja": "リーグ平均モデルです。球場、救援陣、守備、走者の速さは考慮しません。選手について分かることは成功率で調整してください。"
+  },
+  {
+    "en": "Load an example situation",
+    "ko": "예시 상황 불러오기",
+    "ja": "状況の例を読み込む"
+  },
+  {
+    "en": "Loading this batter's season…",
+    "ko": "타자의 시즌 기록을 불러오는 중…",
+    "ja": "打者のシーズン成績を読み込み中…"
+  },
+  {
+    "en": "Most recent games",
+    "ko": "가장 최근 경기",
+    "ja": "直近の試合"
+  },
+  {
+    "en": "Open this day",
+    "ko": "이 날짜 열기",
+    "ja": "この日を開く"
+  },
+  {
+    "en": "Next play",
+    "ko": "다음 플레이",
+    "ja": "次のプレー"
+  },
+  {
+    "en": "Previous play",
+    "ko": "이전 플레이",
+    "ja": "前のプレー"
+  },
+  {
+    "en": "No plays to replay yet.",
+    "ko": "아직 재생할 플레이가 없습니다.",
+    "ja": "再生できるプレーがまだありません。"
+  },
+  {
+    "en": "No runner tactic applies here. Put a runner on base.",
+    "ko": "지금은 쓸 수 있는 작전이 없습니다. 베이스에 주자를 놓아 보세요.",
+    "ja": "今使える作戦はありません。塁に走者を置いてください。"
+  },
+  {
+    "en": "Out in play",
+    "ko": "범타",
+    "ja": "凡打"
+  },
+  {
+    "en": "Pitch flight uses MLB tracking. Batted-ball arcs are drawn from the reported angle and landing point in a generic park. Win probability and leverage are Dugout Atlas league-average estimates, not official MLB values.",
+    "ko": "투구 궤적은 MLB 추적 데이터를 사용합니다. 타구 궤적은 발사각과 낙구 지점으로 그린 근사이며 실제 구장 모양과 다릅니다. 승리확률과 긴박도는 리그 평균 기준의 Dugout Atlas 추정치이며 MLB 공식값이 아닙니다.",
+    "ja": "投球軌道はMLBの追跡データを使用します。打球軌道は打球角度と落下地点から描いた近似で、実際の球場の形とは異なります。勝利確率と緊迫度はリーグ平均に基づくDugout Atlasの推定値で、MLB公式の値ではありません。"
+  },
+  {
+    "en": "Pitches in this plate appearance",
+    "ko": "이 타석의 투구",
+    "ja": "この打席の投球"
+  },
+  {
+    "en": "Play continuously",
+    "ko": "이어서 재생",
+    "ja": "続けて再生"
+  },
+  {
+    "en": "Playback speed",
+    "ko": "재생 속도",
+    "ja": "再生速度"
+  },
+  {
+    "en": "Plays",
+    "ko": "플레이",
+    "ja": "プレー"
+  },
+  {
+    "en": "Tying run on first, bottom 9",
+    "ko": "1점 뒤진 9회말 1사 1루",
+    "ja": "1点ビハインド 9回裏 一死一塁"
+  },
+  {
+    "en": "Tied, winning run on second, bottom 9",
+    "ko": "동점 9회말 무사 2루",
+    "ja": "同点 9回裏 無死二塁"
+  },
+  {
+    "en": "Runners on the corners, one out, top 8",
+    "ko": "1점 뒤진 8회초 1사 1·3루",
+    "ja": "1点ビハインド 8回表 一死一・三塁"
+  },
+  {
+    "en": "Score",
+    "ko": "점수",
+    "ja": "スコア"
+  },
+  {
+    "en": "Select a play to replay it.",
+    "ko": "재생할 플레이를 선택하세요.",
+    "ja": "再生するプレーを選んでください。"
+  },
+  {
+    "en": "Set the situation, then see which decision actually raises the chance of winning.",
+    "ko": "상황을 만들고, 어떤 작전이 승리확률을 실제로 높이는지 확인하세요.",
+    "ja": "状況を設定し、どの作戦が勝利確率を実際に高めるか確かめましょう。"
+  },
+  {
+    "en": "Strategy Lab",
+    "ko": "전술실",
+    "ja": "戦術ラボ"
+  },
+  {
+    "en": "Test steals, bunts and walks in any situation.",
+    "ko": "도루, 번트, 고의4구를 원하는 상황에서 비교합니다.",
+    "ja": "盗塁、バント、敬遠を好きな状況で比べます。"
+  },
+  {
+    "en": "Watch decisive plays with real pitch flight and win probability.",
+    "ko": "실제 투구 궤적과 승리확률로 결정적 순간을 다시 봅니다.",
+    "ja": "実際の投球軌道と勝利確率で決定的場面を見返します。"
+  },
+  {
+    "en": "The home team has already won; this half is not played.",
+    "ko": "홈팀이 이미 이긴 상황이라 이 공격은 진행되지 않습니다.",
+    "ja": "ホームチームがすでに勝っているため、この攻撃は行われません。"
+  },
+  {
+    "en": "The season line is blended with 200 league-average plate appearances.",
+    "ko": "표본이 작을 때를 보정하려고 리그 평균 200타석을 섞어 계산합니다.",
+    "ja": "標本の偏りを抑えるため、リーグ平均の200打席を混ぜて計算します。"
+  },
+  {
+    "en": "This game has no recorded plays yet.",
+    "ko": "아직 기록된 플레이가 없는 경기입니다.",
+    "ja": "まだ記録されたプレーがない試合です。"
+  },
+  {
+    "en": "Try this moment in Strategy Lab",
+    "ko": "이 순간을 전술실에서 보기",
+    "ja": "この場面を戦術ラボで見る"
+  },
+  {
+    "en": "Use this season's batting line for the hitter at the plate.",
+    "ko": "이 시즌 타격 기록을 전술실의 타자에게 적용합니다.",
+    "ja": "このシーズンの打撃成績を戦術ラボの打者に適用します。"
+  },
+  {
+    "en": "What this plate appearance can change",
+    "ko": "이 타석 결과에 따른 변화",
+    "ja": "この打席の結果で変わること"
+  },
+  {
+    "en": "Win probability",
+    "ko": "승리확률",
+    "ja": "勝利確率"
+  },
+  {
+    "en": "Win probability after",
+    "ko": "결과 후 승리확률",
+    "ja": "結果後の勝利確率"
+  },
+  {
+    "en": "Now batting",
+    "ko": "공격 중",
+    "ja": "攻撃中"
+  },
+  {
+    "en": "World Series",
+    "ko": "월드시리즈",
+    "ja": "ワールドシリーズ"
+  },
+  {
+    "en": "no complete batting line for this season; using a league-average hitter.",
+    "ko": "이 시즌의 타격 기록이 충분하지 않아 리그 평균 타자로 계산합니다.",
+    "ja": "このシーズンの打撃成績が不足しているため、リーグ平均の打者で計算します。"
+  },
+  {
+    "en": "runs",
+    "ko": "득점",
+    "ja": "得点"
+  },
+  {
+    "en": "won from a low of",
+    "ko": "역전승 · 최저 승리확률",
+    "ja": "逆転勝ち・最低勝利確率"
+  },
+  {
+    "en": "Single",
+    "ko": "안타",
+    "ja": "安打"
+  },
+  {
+    "en": "Double",
+    "ko": "2루타",
+    "ja": "二塁打"
+  },
+  {
+    "en": "Triple",
+    "ko": "3루타",
+    "ja": "三塁打"
+  },
+  {
+    "en": "Home Run",
+    "ko": "홈런",
+    "ja": "本塁打"
+  },
+  {
+    "en": "Walk",
+    "ko": "볼넷",
+    "ja": "四球"
+  },
+  {
+    "en": "Intent Walk",
+    "ko": "고의4구",
+    "ja": "申告敬遠"
+  },
+  {
+    "en": "Hit By Pitch",
+    "ko": "몸에 맞는 공",
+    "ja": "死球"
+  },
+  {
+    "en": "Strikeout",
+    "ko": "삼진",
+    "ja": "三振"
+  },
+  {
+    "en": "Strikeout Double Play",
+    "ko": "삼진 병살",
+    "ja": "三振併殺"
+  },
+  {
+    "en": "Groundout",
+    "ko": "땅볼 아웃",
+    "ja": "ゴロアウト"
+  },
+  {
+    "en": "Bunt Groundout",
+    "ko": "번트 땅볼 아웃",
+    "ja": "バントゴロ"
+  },
+  {
+    "en": "Bunt Pop Out",
+    "ko": "번트 뜬공 아웃",
+    "ja": "バント飛球"
+  },
+  {
+    "en": "Flyout",
+    "ko": "뜬공 아웃",
+    "ja": "フライアウト"
+  },
+  {
+    "en": "Lineout",
+    "ko": "직선타 아웃",
+    "ja": "ライナーアウト"
+  },
+  {
+    "en": "Pop Out",
+    "ko": "내야 뜬공 아웃",
+    "ja": "内野フライ"
+  },
+  {
+    "en": "Forceout",
+    "ko": "포스 아웃",
+    "ja": "フォースアウト"
+  },
+  {
+    "en": "Grounded Into DP",
+    "ko": "병살타",
+    "ja": "併殺打"
+  },
+  {
+    "en": "Double Play",
+    "ko": "병살",
+    "ja": "併殺"
+  },
+  {
+    "en": "Triple Play",
+    "ko": "삼중살",
+    "ja": "三重殺"
+  },
+  {
+    "en": "Field Error",
+    "ko": "수비 실책",
+    "ja": "失策"
+  },
+  {
+    "en": "Fielders Choice",
+    "ko": "야수 선택",
+    "ja": "野選"
+  },
+  {
+    "en": "Fielders Choice Out",
+    "ko": "야수 선택 아웃",
+    "ja": "野選アウト"
+  },
+  {
+    "en": "Sac Fly",
+    "ko": "희생플라이",
+    "ja": "犠飛"
+  },
+  {
+    "en": "Sac Fly Double Play",
+    "ko": "희생플라이 병살",
+    "ja": "犠飛併殺"
+  },
+  {
+    "en": "Sac Bunt",
+    "ko": "희생번트",
+    "ja": "犠打"
+  },
+  {
+    "en": "Catcher Interference",
+    "ko": "포수 방해",
+    "ja": "捕手妨害"
+  },
+  {
+    "en": "Runner Out",
+    "ko": "주루사",
+    "ja": "走塁死"
+  },
+  {
+    "en": "Game Advisory",
+    "ko": "경기 안내",
+    "ja": "試合情報"
+  },
+  {
+    "en": "Caught Stealing 2B",
+    "ko": "2루 도루 실패",
+    "ja": "二盗失敗"
+  },
+  {
+    "en": "Caught Stealing 3B",
+    "ko": "3루 도루 실패",
+    "ja": "三盗失敗"
+  },
+  {
+    "en": "Caught Stealing Home",
+    "ko": "홈스틸 실패",
+    "ja": "本盗失敗"
+  },
+  {
+    "en": "Pickoff 1B",
+    "ko": "1루 견제사",
+    "ja": "一塁牽制死"
+  },
+  {
+    "en": "Pickoff 2B",
+    "ko": "2루 견제사",
+    "ja": "二塁牽制死"
+  },
+  {
+    "en": "Pickoff 3B",
+    "ko": "3루 견제사",
+    "ja": "三塁牽制死"
+  },
+  {
+    "en": "Pickoff Caught Stealing 2B",
+    "ko": "견제 후 2루 도루 실패",
+    "ja": "牽制後の二盗失敗"
+  },
+  {
+    "en": "Pickoff Caught Stealing 3B",
+    "ko": "견제 후 3루 도루 실패",
+    "ja": "牽制後の三盗失敗"
+  },
+  {
+    "en": "Re-check",
+    "ko": "다시 점검",
+    "ja": "再チェック"
+  },
+  {
+    "en": "Database",
+    "ko": "데이터베이스",
+    "ja": "データベース"
+  },
+  {
+    "en": "B-Ref snapshot",
+    "ko": "B-Ref 로컬 파일",
+    "ja": "B-Ref ローカル"
+  },
+  {
+    "en": "B-Ref network",
+    "ko": "B-Ref 네트워크",
+    "ja": "B-Ref ネットワーク"
+  },
+  {
+    "en": "Cached rows",
+    "ko": "캐시된 기록",
+    "ja": "キャッシュ件数"
+  },
+  {
+    "en": "Show raw JSON",
+    "ko": "원본 JSON 보기",
+    "ja": "生 JSON を表示"
+  },
+  {
+    "en": "Hide raw JSON",
+    "ko": "원본 JSON 숨기기",
+    "ja": "生 JSON を隠す"
+  },
+  {
+    "en": "All data sources ready",
+    "ko": "모든 데이터 소스 정상",
+    "ja": "すべてのデータソースが正常"
+  },
+  {
+    "en": "Attention recommended",
+    "ko": "확인 권장 항목 있음",
+    "ja": "確認を推奨する項目があります"
+  },
+  {
+    "en": "Action needed",
+    "ko": "조치가 필요합니다",
+    "ja": "対応が必要です"
+  },
+  {
+    "en": "Standard profile",
+    "ko": "표준 프로필",
+    "ja": "標準プロファイル"
+  },
+  {
+    "en": "Dev isolated",
+    "ko": "개발 격리(dev)",
+    "ja": "開発分離(dev)"
+  },
+  {
+    "en": "Imported",
+    "ko": "가져옴",
+    "ja": "読込済み"
+  },
+  {
+    "en": "Not imported",
+    "ko": "미가져옴",
+    "ja": "未読込"
+  },
+  {
+    "en": "Paused (403/429)",
+    "ko": "일시 중지(403/429)",
+    "ja": "一時停止(403/429)"
+  },
+  {
+    "en": "No issues detected across database, dependencies, and local data sources.",
+    "ko": "데이터베이스, 패키지, 로컬 데이터 소스에서 이상이 발견되지 않았습니다.",
+    "ja": "データベース・依存パッケージ・ローカルデータソースに異常はありません。"
+  },
+  {
+    "en": "Reset B-Ref breaker",
+    "ko": "B-Ref 차단 해제",
+    "ja": "B-Ref 遮断を解除"
+  },
+  {
+    "en": "Open B-Ref data page",
+    "ko": "B-Ref 다운로드 열기",
+    "ja": "B-Ref 配布ページを開く"
+  },
+  {
+    "en": "Clear source cache",
+    "ko": "소스 캐시 비우기",
+    "ja": "ソースキャッシュを削除"
+  },
+  {
+    "en": "Clear all caches",
+    "ko": "전체 캐시 비우기",
+    "ja": "すべてのキャッシュを削除"
+  },
+  {
+    "en": "Verify database",
+    "ko": "DB 무결성 검사",
+    "ja": "DB 整合性を検証"
+  },
+  {
+    "en": "Baseball-Reference network access is temporarily paused",
+    "ko": "Baseball-Reference 직접 연결이 일시 중지되었습니다",
+    "ja": "Baseball-Reference への直接接続が一時停止されています"
+  },
+  {
+    "en": "No local Baseball-Reference WAR snapshot imported",
+    "ko": "로컬 Baseball-Reference WAR 파일이 아직 없습니다",
+    "ja": "ローカルの Baseball-Reference WAR ファイルが未取込です"
+  },
+  {
+    "en": "Local Baseball-Reference snapshot is older than 7 days",
+    "ko": "로컬 Baseball-Reference 파일이 7일 이상 지났습니다",
+    "ja": "ローカルの Baseball-Reference ファイルが7日以上前です"
+  },
+  {
+    "en": "Local sabermetric cache is currently empty",
+    "ko": "로컬 세이버메트릭 캐시가 비어 있습니다",
+    "ja": "ローカルのセイバーメトリクスキャッシュは空です"
+  },
+  {
+    "en": "SQLite database integrity check reported an error",
+    "ko": "SQLite 데이터베이스 무결성 검사에서 오류가 보고되었습니다",
+    "ja": "SQLite データベース整合性チェックでエラーが報告されました"
+  },
+  {
+    "en": "One or more runtime Python packages are missing",
+    "ko": "필수 Python 패키지가 누락되었습니다",
+    "ja": "必須 Python パッケージが不足しています"
+  },
+  {
+    "en": "Isolated development identity (dev) is active",
+    "ko": "격리된 개발 프로필(dev)로 실행 중입니다",
+    "ja": "分離された開発プロファイル(dev)で実行中です"
+  },
+  {
+    "en": "Baseball-Reference circuit breaker reset.",
+    "ko": "Baseball-Reference 연결 차단을 해제했습니다.",
+    "ja": "Baseball-Reference の接続遮断を解除しました。"
+  },
+  {
+    "en": "Open official Baseball-Reference data page in browser.",
+    "ko": "브라우저에서 공식 Baseball-Reference 데이터 페이지를 엽니다.",
+    "ja": "ブラウザで公式 Baseball-Reference データページを開きます。"
+  },
+  {
+    "en": "Imported local B-Ref snapshot and refreshed B-Ref cache.",
+    "ko": "로컬 B-Ref 파일을 가져오고 B-Ref 캐시를 갱신했습니다.",
+    "ja": "ローカル B-Ref ファイルを取込み、キャッシュを更新しました。"
+  },
+  {
+    "en": "Cleared all disposable provider caches.",
+    "ko": "모든 임시 제공처 캐시를 비웠습니다.",
+    "ja": "一時プロバイダキャッシュをすべて削除しました。"
+  },
+  {
+    "en": "Database integrity check passed.",
+    "ko": "데이터베이스 무결성 검사를 통과했습니다.",
+    "ja": "データベース整合性チェックに合格しました。"
+  },
+  {
+    "en": "Baseball-Reference circuit breaker is active.",
+    "ko": "Baseball-Reference 연결 차단기가 활성화되어 있습니다.",
+    "ja": "Baseball-Reference の遮断ブレーカーが作動中です。"
+  },
+  {
+    "en": "Local B-Ref store has no batter or pitcher WAR snapshot.",
+    "ko": "로컬 B-Ref 저장소에 타자·투수 WAR 스냅샷이 없습니다.",
+    "ja": "ローカル B-Ref ストアに打者・投手の WAR スナップショットがありません。"
+  },
+  {
+    "en": "SQLite player_stats cache has 0 stored rows.",
+    "ko": "SQLite player_stats 캐시에 저장된 기록이 없습니다.",
+    "ja": "SQLite player_stats キャッシュに保存されたレコードはありません。"
+  },
+  {
+    "en": "Download the official WAR archive in a browser and import it with Import B-Ref file.",
+    "ko": "브라우저에서 공식 WAR 아카이브를 받은 뒤 'B-Ref 파일 가져오기'로 불러오세요.",
+    "ja": "ブラウザで公式 WAR アーカイブを取得し、「B-Ref ファイルを取込」から読み込んでください。"
+  },
+  {
+    "en": "Open the official Baseball-Reference data page, download the latest WAR archive, and import it locally for fast offline bWAR.",
+    "ko": "공식 Baseball-Reference 데이터 페이지에서 최신 WAR 파일을 받아 가져오면 차단 없이 빠르게 bWAR를 조회할 수 있습니다.",
+    "ja": "公式 Baseball-Reference データページから最新の WAR ファイルを取得して取り込むと、オフラインでも高速に bWAR を参照できます。"
+  },
+  {
+    "en": "Download a fresh official WAR archive and import it to immediately refresh cached bWAR values.",
+    "ko": "최신 공식 WAR 파일을 받아 가져오면 캐시된 bWAR 값이 즉시 갱신됩니다.",
+    "ja": "最新の公式 WAR ファイルを取得して取り込むと、キャッシュされた bWAR が即座に更新されます。"
+  },
+  {
+    "en": "Normal for a fresh database. Open any player profile to populate the 30-day cache automatically.",
+    "ko": "초기 데이터베이스에서는 정상 상태입니다. 선수 프로필을 열면 30일 캐시가 자동으로 채워집니다.",
+    "ja": "初期データベースでは正常です。選手プロフィールを開くと30日キャッシュが自動的に作成されます。"
+  },
+  {
+    "en": "Clear disposable caches and re-run Verify database. If the problem persists, export diagnostics and back up favorites before rebuilding the DB.",
+    "ko": "임시 캐시를 비운 뒤 DB 무결성 검사를 다시 실행하세요. 계속되면 진단정보를 내보내고 즐겨찾기를 백업한 후 DB를 재생성하세요.",
+    "ja": "一時キャッシュを削除して DB 整合性検証を再実行してください。解消しない場合は診断情報を保存し、お気に入りをバックアップ後に DB を再作成してください。"
+  },
+  {
+    "en": "Run install.bat (or pip install -r requirements.txt) in the project virtual environment.",
+    "ko": "프로젝트 가상환경에서 install.bat(또는 pip install -r requirements.txt)을 실행하세요.",
+    "ja": "プロジェクトの仮想環境で install.bat（または pip install -r requirements.txt）を実行してください。"
+  },
+  {
+    "en": "Unset DUGOUT_ATLAS_IDENTITY (or launch run.bat) to return to the standard profile.",
+    "ko": "표준 프로필로 돌아가려면 DUGOUT_ATLAS_IDENTITY를 해제하거나 run.bat으로 실행하세요.",
+    "ja": "標準プロファイルに戻すには DUGOUT_ATLAS_IDENTITY を解除するか run.bat で起動してください。"
+  },
+  {
+    "en": "Last status:",
+    "ko": "최근 상태:",
+    "ja": "直近の状態:"
+  },
+  {
+    "en": "Lead change",
+    "ko": "선두 교체",
+    "ja": "首位交代"
+  },
+  {
+    "en": "Final lead",
+    "ko": "최종 선두",
+    "ja": "最終首位"
+  },
+  {
+    "en": "During playback runners glide between samples; the numbers shown are always real samples.",
+    "ko": "재생 중 주자는 표본 사이를 이어서 달리며, 표시되는 숫자는 항상 실제 표본값입니다.",
+    "ja": "再生中、走者はサンプル間をつないで進みます。表示される数値は常に実際のサンプル値です。"
+  }
 ]
